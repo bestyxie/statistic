@@ -44,6 +44,12 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
 
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers })
 
+  // 滑动续期：后端在 token 剩余有效期不足一半时下发新 token
+  const renewedToken = res.headers.get('X-Renewed-Token')
+  if (renewedToken) {
+    localStorage.setItem('token', renewedToken)
+  }
+
   if (res.status === 401) {
     localStorage.removeItem('token')
     // 使用全局导航回调而不是 window.location.href

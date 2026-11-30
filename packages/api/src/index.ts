@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { verifyJWT } from './utils/crypto'
+import { verifyJWT, signJWT, RENEWAL_THRESHOLD_SECONDS, TOKEN_TTL_SECONDS } from './utils/crypto'
 import authRoutes from './routes/auth'
 import shopRoutes from './routes/shops'
 import productRoutes from './routes/products'
@@ -15,7 +15,8 @@ type Bindings = {
 
 const app = new Hono<{ Bindings: Bindings }>().basePath('/api')
 
-app.use('*', cors())
+// 跨域部署时浏览器默认只能读到简单响应头，暴露续期头给前端
+app.use('*', cors({ exposeHeaders: ['X-Renewed-Token'] }))
 
 // Global error handler
 app.onError((err, c) => {
@@ -38,8 +39,17 @@ app.use('*', async (c, next) => {
 
   try {
     const token = header.slice(7)
-    await verifyJWT(token, c.env.JWT_SECRET)
+    const payload = await verifyJWT(token, c.env.JWT_SECRET)
     await next()
+    // 滑动续期：剩余有效期不足一半时下发新 token（重新计满），
+    // 前端收到响应后覆盖本地存储。旧 token 不作废，多端各自续
+    if (payload.exp - Math.floor(Date.now() / 1000) < RENEWAL_THRESHOLD_SECONDS) {
+      const renewed = await signJWT(
+        { sub: payload.sub, exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS },
+        c.env.JWT_SECRET,
+      )
+      c.header('X-Renewed-Token', renewed)
+    }
   } catch {
     return c.json({ error: '登录已过期，请重新登录' }, 401)
   }

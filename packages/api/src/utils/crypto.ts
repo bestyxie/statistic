@@ -33,6 +33,11 @@ export function parseExternalData(data: Record<string, unknown>): ExternalData {
 
 // --- JWT helpers ---
 
+/** token 有效期（秒）：登录签发与滑动续期共用 */
+export const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60
+/** 滑动续期阈值（秒）：剩余有效期不足一半时下发新 token */
+export const RENEWAL_THRESHOLD_SECONDS = TOKEN_TTL_SECONDS / 2
+
 export async function signJWT(payload: { sub: string; exp: number }, secret: string): Promise<string> {
   const encoder = new TextEncoder()
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=/g, '')
