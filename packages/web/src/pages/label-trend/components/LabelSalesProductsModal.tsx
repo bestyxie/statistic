@@ -63,8 +63,8 @@ export default function LabelSalesProductsModal({ target, onClose }: Props) {
           </button>
         </div>
 
-        {/* 商品列表 */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+        {/* 商品列表（限高防撑破弹窗，超出滚动） */}
+        <div className="flex-1 overflow-y-auto max-h-[calc(85vh-5rem)] p-3 sm:p-5">
           {loading ? (
             <p className="text-center text-gray-400 py-12">加载中...</p>
           ) : products.length === 0 ? (
