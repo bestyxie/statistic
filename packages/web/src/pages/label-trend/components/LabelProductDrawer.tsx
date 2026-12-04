@@ -119,8 +119,8 @@ export default function LabelProductDrawer({ target, onClose }: Props) {
                     <div className="w-10 h-10 sm:w-12 sm:h-12 rounded bg-gray-100 flex items-center justify-center text-gray-300 text-xs shrink-0">无图</div>
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-gray-900 truncate">{p.name || '未命名商品'}</p>
-                    {p.sku && <p className="text-xs text-gray-500 font-mono truncate">SKU: {p.sku}</p>}
+                    <p className="text-sm font-medium text-gray-900 truncate">{p.description || p.name || '未命名商品'}</p>
+                    {p.price && <p className="text-xs text-orange-600 font-medium truncate">¥{p.price}</p>}
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-sm font-semibold text-gray-800">{p.visitor_count} 访客</p>

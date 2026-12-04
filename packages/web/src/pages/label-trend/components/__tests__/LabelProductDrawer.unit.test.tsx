@@ -36,9 +36,10 @@ describe('LabelProductDrawer', () => {
 
   it('点击商品行打开商品详情抽屉', async () => {
     render(<LabelProductDrawer target={{ label_id: 'l-1', label_name: '品牌甲', date: '2026-11-23' }} onClose={() => {}} />)
-    await waitFor(() => expect(screen.getByText('腰带')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('牛皮腰带')).toBeInTheDocument())
+    expect(screen.getByText('¥160')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByText('腰带'))
+    fireEvent.click(screen.getByText('牛皮腰带'))
     expect(screen.getByTestId('detail-drawer').textContent).toBe('p-1')
     expect(screen.queryByTestId('compare-drawer')).toBeNull()
   })
