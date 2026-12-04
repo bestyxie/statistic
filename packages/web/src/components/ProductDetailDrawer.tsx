@@ -3,6 +3,7 @@ import { api } from '../lib/api'
 import VisitorProductsModal from './VisitorProductsModal'
 import TimeRangePicker from './TimeRangePicker'
 import Modal from './ui/Modal'
+import PriceCompareDrawer from './PriceCompareDrawer'
 import type { Product, Visitor } from '@statistic/shared'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 
@@ -42,6 +43,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const [visitorModal, setVisitorModal] = useState<{ open: boolean; date: string; visitors: VisitorWithDate[]; loading: boolean }>({ open: false, date: '', visitors: [], loading: false })
   const [visitorProductsModal, setVisitorProductsModal] = useState<{ visitor: VisitorWithDate | null }>({ visitor: null })
   const [labels, setLabels] = useState<{ label_id: string; label_name: string }[]>([])
+  const [compareProduct, setCompareProduct] = useState<Product | null>(null)
 
   const start = range ? tsToDateStr(range[0]) : ''
   const end = range ? tsToDateStr(range[1]) : ''
@@ -114,7 +116,8 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   // 不做「!productId 提前 return null」：持续挂载让 Modal 壳的退出动画可播，
   // open 由触发值是否非空决定
   return (
-    <Modal open={!!productId} onClose={onClose} variant="drawer">
+    <>
+      <Modal open={!!productId} onClose={onClose} variant="drawer">
       <div className="bg-gray-50 h-full overflow-hidden flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 bg-white shrink-0">
@@ -311,6 +314,13 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         {/* 底部操作栏（固定，不随内容滚动） */}
         <div className="shrink-0 bg-white border-t border-gray-200 px-4 sm:px-6 py-3 flex justify-end gap-2">
           <button
+            onClick={() => setCompareProduct(product)}
+            disabled={!product}
+            className="px-4 py-2 border border-cyan-300 text-cyan-600 rounded-md hover:bg-cyan-50 text-sm disabled:opacity-50"
+          >
+            比价
+          </button>
+          <button
             onClick={handleRefresh}
             disabled={refreshing || !productId}
             className="px-4 py-2 border border-gray-300 rounded-md hover:bg-gray-50 text-sm disabled:opacity-50"
@@ -325,6 +335,10 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
           </button>
         </div>
       </div>
-    </Modal>
+      </Modal>
+
+      {/* 点击比价 → 复用比价抽屉（同 z-50，DOM 在后叠在本抽屉之上） */}
+      <PriceCompareDrawer product={compareProduct} onClose={() => setCompareProduct(null)} />
+    </>
   )
 }

@@ -10,7 +10,7 @@ vi.mock('react-router-dom', () => ({
 }))
 
 // 桩掉比价抽屉，验证打开时机与传参即可
-vi.mock('../../products/PriceCompareDrawer', () => ({
+vi.mock('../../../components/PriceCompareDrawer', () => ({
   default: ({ product }: { product: { id: string } | null }) =>
     product ? <div data-testid="compare-drawer">{product.id}</div> : null,
 }))

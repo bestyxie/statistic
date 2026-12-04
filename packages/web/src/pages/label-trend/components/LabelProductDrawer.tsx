@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { api } from '../../../lib/api'
 import ProductDetailDrawer from '../../../components/ProductDetailDrawer'
-import PriceCompareDrawer from '../../products/PriceCompareDrawer'
+import PriceCompareDrawer from '../../../components/PriceCompareDrawer'
 import { useImagePreview } from '../../../components/mobile/MobileImagePreview'
 import Modal from '../../../components/ui/Modal'
 import type { LabelProductStat } from '@statistic/shared'

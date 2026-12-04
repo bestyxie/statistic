@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Product, PriceCompareResult } from '@statistic/shared'
 
-vi.mock('../../../lib/api', () => ({
+vi.mock('../../lib/api', () => ({
   api: { priceCompare: vi.fn() },
 }))
 
-const { api } = await import('../../../lib/api')
+const { api } = await import('../../lib/api')
 const PriceCompareDrawer = (await import('../PriceCompareDrawer')).default
 
 afterEach(() => {

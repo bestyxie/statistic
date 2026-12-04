@@ -11,7 +11,7 @@ vi.mock('../../../../components/ProductDetailDrawer', () => ({
   default: ({ productId }: { productId: string | null }) =>
     productId ? <div data-testid="detail-drawer">{productId}</div> : null,
 }))
-vi.mock('../../../products/PriceCompareDrawer', () => ({
+vi.mock('../../../../components/PriceCompareDrawer', () => ({
   default: ({ product }: { product: { id: string } | null }) =>
     product ? <div data-testid="compare-drawer">{product.id}</div> : null,
 }))

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { api } from '../../lib/api'
-import Modal from '../../components/ui/Modal'
-import { useImagePreview } from '../../components/mobile/MobileImagePreview'
+import { api } from '../lib/api'
+import Modal from './ui/Modal'
+import { useImagePreview } from './mobile/MobileImagePreview'
 import type { PriceCompareItem, PriceCompareResult } from '@statistic/shared'
 
 /** 发起比价所需的最小商品信息（Product、LabelProductStat 均结构兼容） */
