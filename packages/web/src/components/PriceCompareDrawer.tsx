@@ -108,7 +108,8 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="text-sm text-gray-800 font-medium truncate">{item.merchant || '—'}</p>
-                        <p className="text-xs text-gray-500 mt-0.5 line-clamp-2">{item.title}</p>
+                        {/* 外部标题自带换行：去换行单行截断，原生 title 悬停看全文 */}
+                        <p className="text-xs text-gray-500 mt-0.5 truncate" title={item.title}>{item.title.replace(/\r?\n+/g, ' ')}</p>
                       </div>
                       <span className={`text-sm font-medium shrink-0 ${cheaper ? 'text-red-600' : 'text-gray-500'}`}>
                         {item.price !== null ? `¥${item.price}` : '—'}

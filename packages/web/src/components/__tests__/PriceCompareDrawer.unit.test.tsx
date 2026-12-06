@@ -90,4 +90,16 @@ describe('PriceCompareDrawer', () => {
     expect(api.priceCompare).not.toHaveBeenCalled()
     expect(screen.queryByText('比价中...')).toBeNull()
   })
+
+  it('结果标题去换行、单行截断，悬停提示保留完整原文', async () => {
+    vi.mocked(api.priceCompare).mockResolvedValueOnce({
+      myPrice: null,
+      items: [{ title: '福袋托特\n松弛感通勤天花板', merchant: '档口甲', price: 80, imageUrl: '' }],
+    })
+    render(<PriceCompareDrawer product={product} onClose={() => {}} />)
+
+    const title = await screen.findByText('福袋托特 松弛感通勤天花板')
+    expect(title.className).toContain('truncate')
+    expect(title.getAttribute('title')).toBe('福袋托特\n松弛感通勤天花板')
+  })
 })
