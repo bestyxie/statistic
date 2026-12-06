@@ -44,4 +44,22 @@ describe('HoverPopup', () => {
     fireEvent.mouseLeave(span)
     expect(document.querySelectorAll('div[class*="z-[80]"]').length).toBe(0)
   })
+
+  it('anchor=mouse 时弹层定位在鼠标右下角，wrapClassName 附加到外层 span', () => {
+    const { container } = render(
+      <HoverPopup anchor="mouse" wrapClassName="block" popup={<div>全文</div>}>
+        <span>一行文本</span>
+      </HoverPopup>,
+    )
+
+    const span = container.querySelector('span')!
+    expect(span.className).toContain('block')
+
+    fireEvent.mouseEnter(span, { clientX: 400, clientY: 300 })
+    const popup = findPopup()
+    expect(popup).not.toBeNull()
+    // GAP=8：弹层 top/left = 鼠标坐标 + 8
+    expect(popup?.style.top).toBe('308px')
+    expect(popup?.style.left).toBe('408px')
+  })
 })

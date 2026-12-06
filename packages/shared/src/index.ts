@@ -320,7 +320,7 @@ export interface LabelSalesProduct {
 
 /** 比价结果里的一条外部商家报价（由 gxhy 以图搜图结果映射而来） */
 export interface PriceCompareItem {
-  title: string
+  description: string
   merchant: string
   price: number | null
   imageUrl: string

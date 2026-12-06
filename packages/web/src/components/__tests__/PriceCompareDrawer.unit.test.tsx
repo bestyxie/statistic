@@ -30,9 +30,9 @@ const product: Product = {
 const result: PriceCompareResult = {
   myPrice: 160,
   items: [
-    { title: '贵同款', merchant: '档口乙', price: 300, imageUrl: 'http://img.example.com/2.jpg' },
-    { title: '便宜同款', merchant: '档口甲', price: 80, imageUrl: 'http://img.example.com/1.jpg' },
-    { title: '无价同款', merchant: '档口丙', price: null, imageUrl: 'http://img.example.com/3.jpg' },
+    { description: '贵同款描述', merchant: '档口乙', price: 300, imageUrl: 'http://img.example.com/2.jpg' },
+    { description: '便宜同款描述', merchant: '档口甲', price: 80, imageUrl: 'http://img.example.com/1.jpg' },
+    { description: '无价同款描述', merchant: '档口丙', price: null, imageUrl: 'http://img.example.com/3.jpg' },
   ],
 }
 
@@ -91,15 +91,23 @@ describe('PriceCompareDrawer', () => {
     expect(screen.queryByText('比价中...')).toBeNull()
   })
 
-  it('结果标题去换行、单行截断，悬停提示保留完整原文', async () => {
+  it('结果描述去换行单行截断，悬停浮层显示完整原文', async () => {
     vi.mocked(api.priceCompare).mockResolvedValueOnce({
       myPrice: null,
-      items: [{ title: '福袋托特\n松弛感通勤天花板', merchant: '档口甲', price: 80, imageUrl: '' }],
+      items: [{ description: '福袋托特\n松弛感通勤天花板', merchant: '档口甲', price: 80, imageUrl: '' }],
     })
     render(<PriceCompareDrawer product={product} onClose={() => {}} />)
 
-    const title = await screen.findByText('福袋托特 松弛感通勤天花板')
-    expect(title.className).toContain('truncate')
-    expect(title.getAttribute('title')).toBe('福袋托特\n松弛感通勤天花板')
+    const line = await screen.findByText('福袋托特 松弛感通勤天花板')
+    expect(line.className).toContain('truncate')
+    // 不再用原生 title，悬停由浮层承接
+    expect(line.getAttribute('title')).toBeNull()
+
+    const wrap = line.parentElement!
+    fireEvent.mouseEnter(wrap)
+    // 浮层 portal 到 body（z-[80]），内容为原始完整描述（含换行）
+    const popup = document.querySelector('div[class*="z-[80]"]')
+    expect(popup?.parentElement).toBe(document.body)
+    expect(popup?.textContent).toBe('福袋托特\n松弛感通勤天花板')
   })
 })

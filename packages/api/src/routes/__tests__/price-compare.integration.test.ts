@@ -6,6 +6,7 @@ import type { PriceCompareItem } from '@statistic/shared'
 /** gxhy 以图搜图接口返回的原始商品（仅测试用到的字段） */
 interface GxhyItem {
   title: string
+  description: string | null
   address: string
   price: number | null
   pics: { picList: string[] }
@@ -34,7 +35,7 @@ describe('POST /products/:id/price-compare', () => {
     vi.unstubAllGlobals()
   })
 
-  it('下载封面图并调 gxhy 接口，返回保持接口原顺序的精简结果（不排序）', async () => {
+  it('下载封面图并调 gxhy 接口，返回保持接口原顺序的精简结果（不排序，展示描述）', async () => {
     await db.prepare("INSERT INTO products (id, shop_id, name, image_url, price) VALUES (?, ?, ?, ?, ?)")
       .bind('p-A', 'shop-1', 'A', 'http://img.example.com/cover.jpg', '160').run()
 
@@ -44,9 +45,9 @@ describe('POST /products/:id/price-compare', () => {
         return new Response(new Uint8Array([1, 2, 3]))
       }
       return new Response(gxhyBody([
-        { title: '贵的', address: '档口乙', price: 300, pics: { picList: ['http://img.example.com/2.jpg'] } },
-        { title: '便宜的', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] } },
-        { title: '无价', address: '档口丙', price: null, pics: { picList: ['http://img.example.com/3.jpg'] } },
+        { title: '贵的短标题', description: '贵同款完整描述', address: '档口乙', price: 300, pics: { picList: ['http://img.example.com/2.jpg'] } },
+        { title: '便宜的短标题', description: '便宜同款完整描述', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] } },
+        { title: '无价短标题', description: null, address: '档口丙', price: null, pics: { picList: ['http://img.example.com/3.jpg'] } },
       ]))
     })
 
@@ -55,9 +56,10 @@ describe('POST /products/:id/price-compare', () => {
     const body = await res.json() as { items: PriceCompareItem[]; myPrice: number | null }
 
     expect(body.myPrice).toBe(160)
-    expect(body.items.map((i) => i.title)).toEqual(['贵的', '便宜的', '无价'])
+    // 展示描述；description 为空时兜底短标题
+    expect(body.items.map((i) => i.description)).toEqual(['贵同款完整描述', '便宜同款完整描述', '无价短标题'])
     expect(body.items[0]).toEqual({
-      title: '贵的',
+      description: '贵同款完整描述',
       merchant: '档口乙',
       price: 300,
       imageUrl: 'http://img.example.com/2.jpg',

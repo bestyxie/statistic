@@ -233,7 +233,10 @@ interface GxhyImgSearchResponse {
 }
 
 interface GxhySortItem {
+  /** 商家手填短标题（≤29 字符，常为描述截断/改写版，价格可能被改） */
   title: string | null
+  /** 完整商品描述 */
+  description: string | null
   address: string | null
   price: number | null
   pics: { picList: string[] } | null
@@ -271,9 +274,10 @@ products.post('/:id/price-compare', async (c) => {
     if (body.success === false || !body.data) {
       return c.json({ error: body.msg || '比价服务暂不可用' }, 502)
     }
-    // 保持接口返回顺序展示（不排序）
+    // 保持接口返回顺序展示（不排序）；展示描述而非 gxhy 的短 title（title 是
+    // 商家单独维护的 ≤29 字符引流标题，与真实描述有出入，价格都可能被改）
     const items = (body.data.sortList || []).map((s): PriceCompareItem => ({
-      title: s.title || '',
+      description: s.description || s.title || '',
       merchant: s.address || '',
       price: typeof s.price === 'number' ? s.price : null,
       imageUrl: (s.pics && s.pics.picList[0]) || '',

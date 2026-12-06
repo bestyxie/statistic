@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import Modal from './ui/Modal'
+import HoverPopup from './HoverPopup'
 import { useImagePreview } from './mobile/MobileImagePreview'
 import type { PriceCompareItem, PriceCompareResult } from '@statistic/shared'
 
@@ -94,7 +95,7 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
                 {items.map((item) => {
                   const cheaper = item.price !== null && myPrice !== null && item.price < myPrice
                   return (
-                    <li key={`${item.merchant}-${item.title}-${item.price}`} className="flex items-center gap-3 py-2.5">
+                    <li key={`${item.merchant}-${item.description}-${item.price}`} className="flex items-center gap-3 py-2.5">
                       {item.imageUrl ? (
                         <img
                           src={item.imageUrl}
@@ -108,8 +109,16 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="text-sm text-gray-800 font-medium truncate">{item.merchant || '—'}</p>
-                        {/* 外部标题自带换行：去换行单行截断，原生 title 悬停看全文 */}
-                        <p className="text-xs text-gray-500 mt-0.5 truncate" title={item.title}>{item.title.replace(/\r?\n+/g, ' ')}</p>
+                        {/* 外部描述自带换行：去换行单行截断；wrapper 置 block 才有省略号
+                            （默认 inline-block 不受列宽约束）；悬停弹层锚定鼠标右下角看全文 */}
+                        <HoverPopup
+                          anchor="mouse"
+                          interactive
+                          wrapClassName="block"
+                          popup={<div className="p-3 max-w-sm text-sm text-gray-700 whitespace-normal break-all select-text">{item.description}</div>}
+                        >
+                          <p className="text-xs text-gray-500 mt-0.5 truncate">{item.description.replace(/\r?\n+/g, ' ')}</p>
+                        </HoverPopup>
                       </div>
                       <span className={`text-sm font-medium shrink-0 ${cheaper ? 'text-red-600' : 'text-gray-500'}`}>
                         {item.price !== null ? `¥${item.price}` : '—'}
