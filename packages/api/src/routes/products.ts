@@ -1,10 +1,161 @@
 import { Hono } from 'hono'
 import { getPriceWithFallback } from '../utils/price'
-import type { PriceCompareItem, PriceCompareResult } from '@statistic/shared'
+import type { DailyProduct, DailyProductsResult, PriceCompareItem, PriceCompareResult } from '@statistic/shared'
 
 type Env = { DB: D1Database }
 
 const products = new Hono<{ Bindings: Env }>()
+
+// --- 当日刷新商品列表（上游按 label / 关键词 / 日期查询）---
+const DAILY_PRODUCTS_API = 'https://yxcapp.cn/personProduct/getPersonProductByLabelAndKeyword.action'
+const DAILY_PRODUCTS_HOLDER = '79fdffdf554a48559b505e136a79d090'
+const DAILY_PRODUCTS_HEADERS: Record<string, string> = {
+  'Accept': 'application/json, text/plain, */*',
+  'Content-Type': 'application/json;charset=UTF-8',
+  'Origin': 'https://pc.yxcapp.cn',
+  'Referer': 'https://pc.yxcapp.cn/',
+  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
+  'Cookie': 'SameSite=None; JSESSIONID=aa07b801-7111-4770-9939-64ce88359c6d; SameSite=None',
+}
+
+interface ExternalDailyProductRow {
+  id: string
+  code: string
+  title: string | null
+  description: string | null
+  price: number | null
+  shopCode: string | null
+  createdTime: number | null
+  pics: { picList: string[] } | null
+}
+
+interface ExternalDailyProductsResponse {
+  success: boolean
+  msg?: string | null
+  data?: {
+    info?: { day_upload?: string; mouth_upload?: string } | null
+    rows?: ExternalDailyProductRow[] | null
+  } | null
+}
+
+products.post('/daily', async (c) => {
+  const db = c.env.DB
+  const body = await c.req.json<{
+    label_id?: string
+    keyword?: string
+    date?: string
+    page?: number
+    page_size?: number
+    shop_id?: string
+  }>()
+  const labelId = body.label_id?.trim() || ''
+  const keyword = body.keyword?.trim() || ''
+  const date = body.date?.trim() || new Date().toISOString().slice(0, 10)
+  const page = Math.max(1, body.page || 1)
+  const pageSize = Math.min(100, Math.max(1, body.page_size || 30))
+  const requestedShopId = body.shop_id?.trim() || ''
+
+  const shop = requestedShopId
+    ? await db.prepare('SELECT id FROM shops WHERE id = ?').bind(requestedShopId).first<{ id: string }>()
+    : await db.prepare('SELECT id FROM shops ORDER BY created_at LIMIT 1').first<{ id: string }>()
+  if (!shop) {
+    return c.json({ error: '请先创建店铺' }, 400)
+  }
+
+  const labelExists = labelId
+    ? await db.prepare('SELECT label_id FROM product_labels WHERE label_id = ?').bind(labelId).first()
+    : null
+
+  let json: ExternalDailyProductsResponse
+  try {
+    const resp = await fetch(DAILY_PRODUCTS_API, {
+      method: 'POST',
+      headers: DAILY_PRODUCTS_HEADERS,
+      body: JSON.stringify({
+        pageSize,
+        uid: '',
+        labelId: labelId ? [labelId] : [],
+        endTime: date,
+        holder: DAILY_PRODUCTS_HOLDER,
+        code: '',
+        keyword,
+        type: 0,
+        startTime: date,
+        pageIndex: page - 1,
+        state: '',
+        noDisplay: '',
+        sortType: '',
+        orderBy: 1,
+      }),
+      signal: AbortSignal.timeout(15000),
+    })
+    json = await resp.json<ExternalDailyProductsResponse>()
+  } catch {
+    return c.json({ error: '上游商品接口请求失败' }, 502)
+  }
+
+  if (!json?.success) {
+    return c.json({ error: json?.msg || '上游商品接口返回错误' }, 502)
+  }
+
+  const rows = json.data?.rows || []
+  const items: DailyProduct[] = rows.map((row) => ({
+    id: row.id,
+    product_id: '',
+    shop_id: '',
+    code: row.code,
+    title: row.title || '',
+    description: row.description || '',
+    price: typeof row.price === 'number' ? row.price : null,
+    imageUrl: row.pics?.picList?.[0] || '',
+    shopCode: row.shopCode || '',
+    createdTime: typeof row.createdTime === 'number' ? row.createdTime : null,
+  }))
+
+  // 入库：按 shop_id + sku 去重 upsert；选了标签时同时建立商品-标签关联
+  let imported = 0
+  for (const item of items) {
+    if (!item.code) continue
+    const name = item.title || item.description || item.code
+    const price = item.price === null ? '' : String(item.price)
+    await db.prepare(
+      `INSERT INTO products (id, shop_id, name, image_url, description, sku, price)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(shop_id, sku) DO UPDATE SET
+         name = excluded.name,
+         image_url = excluded.image_url,
+         description = excluded.description,
+         price = excluded.price,
+         updated_at = datetime('now')`
+    ).bind(crypto.randomUUID(), shop.id, name, item.imageUrl, item.description, item.code, price).run()
+    imported++
+
+    const product = await db.prepare('SELECT id FROM products WHERE shop_id = ? AND sku = ?')
+      .bind(shop.id, item.code).first<{ id: string }>()
+    item.product_id = product?.id || ''
+    item.shop_id = shop.id
+
+    if (labelExists && product) {
+      await db.prepare(
+        'INSERT OR IGNORE INTO product_label_relations (id, product_id, label_id) VALUES (?, ?, ?)'
+      ).bind(crypto.randomUUID(), product.id, labelId).run()
+    }
+  }
+
+  const result: DailyProductsResult = {
+    items,
+    page,
+    page_size: pageSize,
+    has_more: rows.length === pageSize,
+    imported,
+    shop_id: shop.id,
+    info: {
+      day_upload: json.data?.info?.day_upload || '0',
+      mouth_upload: json.data?.info?.mouth_upload || '0',
+    },
+  }
+  return c.json(result)
+})
 
 products.get('/', async (c) => {
   const shopId = c.req.query('shop_id')

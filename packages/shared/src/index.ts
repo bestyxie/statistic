@@ -318,6 +318,38 @@ export interface LabelSalesProduct {
   tx_quantity: number
 }
 
+/** 当日刷新商品列表中的一条上游商品（yxcapp getPersonProductByLabelAndKeyword） */
+export interface DailyProduct {
+  id: string
+  /** 入库后本地商品 ID；无 code 未入库时为空字符串 */
+  product_id: string
+  /** 入库后本地店铺 ID；无 code 未入库时为空字符串 */
+  shop_id: string
+  code: string
+  title: string
+  description: string
+  price: number | null
+  imageUrl: string
+  shopCode: string
+  createdTime: number | null
+}
+
+/** 当日刷新商品列表接口响应 */
+export interface DailyProductsResult {
+  items: DailyProduct[]
+  page: number
+  page_size: number
+  has_more: boolean
+  /** 本次实际写入/更新的商品数 */
+  imported: number
+  /** 实际入库的店铺 ID */
+  shop_id: string
+  info: {
+    day_upload: string
+    mouth_upload: string
+  }
+}
+
 /** 比价结果里的一条外部商家报价（由 gxhy 以图搜图结果映射而来） */
 export interface PriceCompareItem {
   description: string

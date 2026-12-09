@@ -16,6 +16,7 @@ import DesktopSuppliers from './pages/suppliers/DesktopSuppliers'
 // Products desktop still uses original component during migration
 import DesktopProducts from './pages/Products'
 import DesktopLabelTrend from './pages/label-trend/DesktopLabelTrend'
+import DailyProducts from './pages/daily-products'
 
 // Mobile pages
 import MobileDashboard from './pages/dashboard/MobileDashboard'
@@ -90,6 +91,7 @@ function AppContent() {
         <Route path="/" element={<ResponsivePage desktop={<DesktopDashboard />} mobile={<MobileDashboard />} />} />
         <Route path="/shops" element={<ResponsivePage desktop={<DesktopShops />} mobile={<MobileShops />} />} />
         <Route path="/products" element={<ResponsivePage desktop={<DesktopProducts />} mobile={<MobileProducts />} />} />
+        <Route path="/daily-products" element={<DailyProducts />} />
         <Route path="/label-trend" element={<ResponsivePage desktop={<DesktopLabelTrend />} mobile={<MobileLabelTrend />} />} />
         <Route path="/product-ranking" element={<ResponsivePage desktop={<DesktopRanking />} mobile={<MobileRanking />} />} />
         <Route path="/visitors" element={<ResponsivePage desktop={<DesktopVisitors />} mobile={<MobileVisitors />} />} />

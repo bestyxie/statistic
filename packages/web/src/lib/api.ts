@@ -1,5 +1,5 @@
 import CryptoJS from 'crypto-js'
-import type { Shop, Product, ProductNote, DashboardData, ExternalProduct, ExternalData, Visitor, ProductLabel, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem, PriceCompareResult } from '@statistic/shared'
+import type { Shop, Product, ProductNote, DashboardData, ExternalProduct, ExternalData, Visitor, ProductLabel, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem, PriceCompareResult, DailyProductsResult } from '@statistic/shared'
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api'
 const ENCRYPT_KEY = 'wxtdefgabcdawn12'
@@ -183,6 +183,8 @@ export const api = {
     request<{ message: string }>(`/products/${id}`, { method: 'DELETE' }),
   refreshProducts: (productIds: string[]) =>
     request<{ success: boolean; count: number; refreshed_at: string }>('/products/refresh', { method: 'POST', body: JSON.stringify({ product_ids: productIds }) }),
+  importDailyProducts: (params?: { label_id?: string; keyword?: string; date?: string; page?: number; page_size?: number; shop_id?: string }) =>
+    request<DailyProductsResult>('/products/daily', { method: 'POST', body: JSON.stringify(params || {}) }),
 
   // Product notes（商品备注）
   getProductNotes: (productId: string) =>
