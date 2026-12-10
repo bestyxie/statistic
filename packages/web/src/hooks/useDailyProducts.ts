@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '../../lib/api'
+import { api } from '../lib/api'
 import type { DailyProduct, ProductLabel, Shop } from '@statistic/shared'
 
 const PAGE_SIZE = 30
@@ -16,11 +16,11 @@ interface Query {
   shopId: string
 }
 
-export function useDailyProducts() {
+export function useDailyProducts(initialDate: string = todayStr()) {
   const [labels, setLabels] = useState<ProductLabel[]>([])
   const [shops, setShops] = useState<Shop[]>([])
   const [keywordInput, setKeywordInput] = useState('')
-  const [query, setQuery] = useState<Query>(() => ({ labelId: '', keyword: '', date: todayStr(), page: 1, shopId: '' }))
+  const [query, setQuery] = useState<Query>(() => ({ labelId: '', keyword: '', date: initialDate, page: 1, shopId: '' }))
   const [items, setItems] = useState<DailyProduct[]>([])
   const [info, setInfo] = useState({ day_upload: '0', mouth_upload: '0' })
   const [imported, setImported] = useState(0)

@@ -13,6 +13,7 @@ const navItems = [
   { to: '/shops', label: '店铺管理' },
   { to: '/products', label: '商品管理' },
   { to: '/daily-products', label: '当日刷新' },
+  { to: '/album', label: '相册' },
   { to: '/visitors', label: '访客列表' },
   { to: '/transactions', label: '成交明细' },
   { to: '/suppliers', label: '供应商' },

@@ -85,6 +85,7 @@ describe('POST /products/daily', () => {
       description: '商品描述',
       price: 1400,
       imageUrl: 'http://img/0.jpg',
+      imageUrls: ['http://img/0.jpg'],
       shopCode: '23923',
       createdTime: 1796795960000,
     })
@@ -190,9 +191,8 @@ describe('POST /products/daily', () => {
     expect(body.imported).toBe(2)
   })
 
-  it('缺省参数时日期为今天且 labelId 为空数组', async () => {
+  it('缺省 date 时不加日期过滤（startTime/endTime 为空）且 labelId 为空数组', async () => {
     fetchMock.mockResolvedValue(upstreamResponse([]))
-    const today = new Date().toISOString().slice(0, 10)
 
     const body = await (await call()).json() as { items: unknown[]; info: { day_upload: string; mouth_upload: string } }
 
@@ -201,8 +201,8 @@ describe('POST /products/daily', () => {
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(JSON.parse(init.body as string)).toMatchObject({
       labelId: [],
-      startTime: today,
-      endTime: today,
+      startTime: '',
+      endTime: '',
       pageIndex: 0,
     })
   })
@@ -216,6 +216,19 @@ describe('POST /products/daily', () => {
     expect(body.items[0]).toMatchObject({ product_id: '', shop_id: '' })
     const count = await db.prepare('SELECT COUNT(*) as cnt FROM products').first<{ cnt: number }>()
     expect(count?.cnt).toBe(0)
+  })
+
+  it('返回上游商品的全部图片（供相册展示），首张作为封面', async () => {
+    fetchMock.mockResolvedValue(upstreamResponse([
+      upstreamRow({ pics: { picList: ['http://img/0.jpg', 'http://img/1.jpg', 'http://img/2.jpg'] } }),
+    ]))
+
+    const body = await (await call({ shop_id: 'shop-1' })).json() as { items: Record<string, unknown>[] }
+
+    expect(body.items[0]).toMatchObject({
+      imageUrl: 'http://img/0.jpg',
+      imageUrls: ['http://img/0.jpg', 'http://img/1.jpg', 'http://img/2.jpg'],
+    })
   })
 
   it('缺失的可选字段使用默认值', async () => {
@@ -237,6 +250,7 @@ describe('POST /products/daily', () => {
       description: '',
       price: null,
       imageUrl: '',
+      imageUrls: [],
       shopCode: '',
       createdTime: null,
     })

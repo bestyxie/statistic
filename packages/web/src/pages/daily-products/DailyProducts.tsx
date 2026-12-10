@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { DailyProduct, Product } from '@statistic/shared'
-import { useDailyProducts } from './useDailyProducts'
+import { useDailyProducts } from '../../hooks/useDailyProducts'
 import SearchableSelect from '../../components/SearchableSelect'
 import HoverPopup from '../../components/HoverPopup'
 import ProductDetailDrawer from '../../components/ProductDetailDrawer'

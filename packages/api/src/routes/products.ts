@@ -50,7 +50,7 @@ products.post('/daily', async (c) => {
   }>()
   const labelId = body.label_id?.trim() || ''
   const keyword = body.keyword?.trim() || ''
-  const date = body.date?.trim() || new Date().toISOString().slice(0, 10)
+  const date = body.date?.trim() || ''
   const page = Math.max(1, body.page || 1)
   const pageSize = Math.min(100, Math.max(1, body.page_size || 30))
   const requestedShopId = body.shop_id?.trim() || ''
@@ -99,18 +99,22 @@ products.post('/daily', async (c) => {
   }
 
   const rows = json.data?.rows || []
-  const items: DailyProduct[] = rows.map((row) => ({
-    id: row.id,
-    product_id: '',
-    shop_id: '',
-    code: row.code,
-    title: row.title || '',
-    description: row.description || '',
-    price: typeof row.price === 'number' ? row.price : null,
-    imageUrl: row.pics?.picList?.[0] || '',
-    shopCode: row.shopCode || '',
-    createdTime: typeof row.createdTime === 'number' ? row.createdTime : null,
-  }))
+  const items: DailyProduct[] = rows.map((row) => {
+    const imageUrls = row.pics?.picList || []
+    return {
+      id: row.id,
+      product_id: '',
+      shop_id: '',
+      code: row.code,
+      title: row.title || '',
+      description: row.description || '',
+      price: typeof row.price === 'number' ? row.price : null,
+      imageUrl: imageUrls[0] || '',
+      imageUrls,
+      shopCode: row.shopCode || '',
+      createdTime: typeof row.createdTime === 'number' ? row.createdTime : null,
+    }
+  })
 
   // 入库：按 shop_id + sku 去重 upsert；选了标签时同时建立商品-标签关联
   let imported = 0

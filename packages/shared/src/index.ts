@@ -329,7 +329,10 @@ export interface DailyProduct {
   title: string
   description: string
   price: number | null
+  /** 封面图（imageUrls 的第一张，兼容旧数据） */
   imageUrl: string
+  /** 上游商品的全部图片（pics.picList），供相册页展示 */
+  imageUrls: string[]
   shopCode: string
   createdTime: number | null
 }
