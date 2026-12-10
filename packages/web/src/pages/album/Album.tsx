@@ -4,6 +4,7 @@ import { api } from '../../lib/api'
 import { useDailyProducts } from '../../hooks/useDailyProducts'
 import SearchableSelect from '../../components/SearchableSelect'
 import HoverPopup from '../../components/HoverPopup'
+import ProductDetailDrawer from '../../components/ProductDetailDrawer'
 import PriceCompareDrawer, { type PriceCompareTarget } from '../../components/PriceCompareDrawer'
 import AlbumViewer from './components/AlbumViewer'
 
@@ -51,6 +52,7 @@ export default function Album() {
     error,
   } = useDailyProducts('')
   const [viewing, setViewing] = useState<DailyProduct | null>(null)
+  const [statId, setStatId] = useState<string | null>(null)
   const [compareTarget, setCompareTarget] = useState<PriceCompareTarget | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
 
@@ -171,6 +173,7 @@ export default function Album() {
                         <td className="py-3 px-5 text-right whitespace-nowrap">
                           {p.product_id ? (
                             <>
+                              <button onClick={() => setStatId(p.product_id)} className="text-green-600 hover:text-green-800 mr-3">统计</button>
                               <button onClick={() => setCompareTarget(toCompareTarget(p))} className="text-cyan-600 hover:text-cyan-800 mr-3">比价</button>
                               <button
                                 onClick={() => handleRefresh(p)}
@@ -210,6 +213,7 @@ export default function Album() {
       </div>
 
       {viewing && <AlbumViewer product={viewing} onClose={() => setViewing(null)} />}
+      <ProductDetailDrawer productId={statId} onClose={() => setStatId(null)} />
       <PriceCompareDrawer product={compareTarget} onClose={() => setCompareTarget(null)} />
     </div>
   )
