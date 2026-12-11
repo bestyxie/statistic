@@ -3,6 +3,7 @@ import { api } from '../lib/api'
 import VisitorProductsModal from './VisitorProductsModal'
 import TimeRangePicker from './TimeRangePicker'
 import Modal from './ui/Modal'
+import { useMessage } from './ui/useMessage'
 import PriceCompareDrawer from './PriceCompareDrawer'
 import type { Product, Visitor } from '@statistic/shared'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
@@ -35,6 +36,7 @@ interface Props {
 }
 
 export default function ProductDetailDrawer({ productId, onClose }: Props) {
+  const message = useMessage()
   const [product, setProduct] = useState<Product | null>(null)
   const [stats, setStats] = useState<DailyStat[]>([])
   const [range, setRange] = useState<[number, number] | null>(defaultRange())
@@ -68,10 +70,10 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     setRefreshing(true)
     try {
       const res = await api.refreshProducts([productId])
-      alert(`刷新成功，共刷新 ${res.count} 个商品`)
+      message.success(`刷新成功，共刷新 ${res.count} 个商品`)
       await fetchData()
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : '刷新失败')
+      message.error(err instanceof Error ? err.message : '刷新失败')
     } finally {
       setRefreshing(false)
     }

@@ -6,6 +6,7 @@ import SearchableSelect from '../../components/SearchableSelect'
 import HoverPopup from '../../components/HoverPopup'
 import ProductDetailDrawer from '../../components/ProductDetailDrawer'
 import PriceCompareDrawer, { type PriceCompareTarget } from '../../components/PriceCompareDrawer'
+import { useMessage } from '../../components/ui/useMessage'
 import AlbumViewer from './components/AlbumViewer'
 
 function formatDate(ts: number | null): string {
@@ -34,6 +35,7 @@ function toCompareTarget(product: DailyProduct): PriceCompareTarget {
 }
 
 export default function Album() {
+  const message = useMessage()
   const {
     labels,
     labelId,
@@ -61,9 +63,9 @@ export default function Album() {
     setRefreshingId(product.id)
     try {
       const res = await api.refreshProducts([product.product_id])
-      alert(`刷新成功，共刷新 ${res.count} 个商品`)
+      message.success(`刷新成功，共刷新 ${res.count} 个商品`)
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : '刷新失败')
+      message.error(err instanceof Error ? err.message : '刷新失败')
     } finally {
       setRefreshingId(null)
     }

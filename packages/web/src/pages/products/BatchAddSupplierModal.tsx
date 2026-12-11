@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { supplierApi } from '../../lib/supplierApi'
 import SearchableSelect from '../../components/SearchableSelect'
 import Modal from '../../components/ui/Modal'
+import { useMessage } from '../../components/ui/useMessage'
 import type { Supplier } from '@statistic/shared'
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
 // 批量给多个选中商品关联同一个供应商。调用方只传 productIds 触发值和关闭/成功回调，
 // 供应商列表加载、表单与提交状态均内聚在组件内（遵循组件封装原则）。
 export default function BatchAddSupplierModal({ productIds, onClose, onSuccess }: Props) {
+  const message = useMessage()
   const [supplierId, setSupplierId] = useState('')
   const [price, setPrice] = useState('')
   const [note, setNote] = useState('')
@@ -35,11 +37,11 @@ export default function BatchAddSupplierModal({ productIds, onClose, onSuccess }
         price,
         note,
       })
-      alert(`批量添加成功，共处理 ${res.count} 个商品`)
+      message.success(`批量添加成功，共处理 ${res.count} 个商品`)
       onSuccess?.()
       onClose()
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : '批量添加失败')
+      message.error(err instanceof Error ? err.message : '批量添加失败')
     } finally {
       setSubmitting(false)
     }

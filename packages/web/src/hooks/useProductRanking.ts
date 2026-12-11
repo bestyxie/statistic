@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import type { ProductRankingItem } from '../lib/api'
 import type { Shop, ProductLabel } from '@statistic/shared'
+import { useMessage } from '../components/ui/useMessage'
 
 const DEFAULT_SORT_BY = 'viewers'
 const DEFAULT_SORT_ORDER = 'desc'
@@ -28,6 +29,7 @@ function tsToDateStr(ts: number): string {
 }
 
 export function useProductRanking() {
+  const message = useMessage()
   const [searchParams, setSearchParams] = useSearchParams()
   const [shops, setShops] = useState<Shop[]>([])
   const [labels, setLabels] = useState<ProductLabel[]>([])
@@ -155,7 +157,7 @@ export function useProductRanking() {
     setRefreshing(true)
     try {
       const res = await api.refreshProducts([...selectedIds])
-      alert(`刷新成功，共刷新 ${res.count} 个商品`)
+      message.success(`刷新成功，共刷新 ${res.count} 个商品`)
       setSelectedIds(new Set())
       setLoading(true)
       api.getProductRanking(
@@ -167,8 +169,7 @@ export function useProductRanking() {
         .then((r) => { setRanking(r.items); setTotal(r.total) })
         .finally(() => setLoading(false))
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : '刷新失败'
-      alert(message)
+      message.error(err instanceof Error ? err.message : '刷新失败')
     } finally {
       setRefreshing(false)
     }

@@ -9,6 +9,7 @@
   --animate-modal-scale-out: modal-scale-out 0.1s ease-in both;
   --animate-drawer-slide-in: drawer-slide-in 0.15s ease-out both;
   --animate-drawer-slide-out: drawer-slide-out 0.1s ease-in both;
+  --animate-message-in: message-in 0.3s ease-out both;
 
   @keyframes modal-fade-in {
     from { opacity: 0 }
@@ -34,6 +35,18 @@
     from { transform: translateX(0) }
     to { transform: translateX(100%) }
   }
+  @keyframes message-in {
+    from { opacity: 0; transform: translateY(-8px) }
+    to { opacity: 1; transform: translateY(0) }
+  }
+}
+
+/* antd Message 悬浮卡片阴影 */
+.antd-message-notice {
+  box-shadow:
+    0 6px 16px 0 rgba(0, 0, 0, 0.08),
+    0 3px 6px -4px rgba(0, 0, 0, 0.12),
+    0 9px 28px 8px rgba(0, 0, 0, 0.05);
 }
 
 /* Mobile touch enhancements */

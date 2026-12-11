@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import { supplierApi, type ProductSupplierWithInfo } from '../lib/supplierApi'
+import { useMessage } from '../components/ui/useMessage'
 import type { Product, Shop, Supplier, ProductLabel } from '@statistic/shared'
 
 function errMsg(e: unknown): string {
@@ -9,6 +10,7 @@ function errMsg(e: unknown): string {
 }
 
 export function useProducts() {
+  const message = useMessage()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [products, setProducts] = useState<Product[]>([])
@@ -161,11 +163,11 @@ export function useProducts() {
     setRefreshing(true)
     try {
       const res = await api.refreshProducts([...selectedIds])
-      alert(`刷新成功，共刷新 ${res.count} 个商品`)
+      message.success(`刷新成功，共刷新 ${res.count} 个商品`)
       setSelectedIds(new Set())
       load()
     } catch (err: unknown) {
-      alert(errMsg(err) || '刷新失败')
+      message.error(errMsg(err) || '刷新失败')
     } finally {
       setRefreshing(false)
     }
@@ -392,10 +394,10 @@ export function useProducts() {
   const handleImportLabels = async () => {
     try {
       const res = await api.importLabels()
-      alert(`导入成功，共 ${res.imported} 个标签`)
+      message.success(`导入成功，共 ${res.imported} 个标签`)
       api.getLabels().then(setLabels).catch(() => {})
     } catch (err: unknown) {
-      alert(`导入失败: ${errMsg(err)}`)
+      message.error(`导入失败: ${errMsg(err)}`)
     }
   }
 
