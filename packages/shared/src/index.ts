@@ -359,6 +359,8 @@ export interface PriceCompareItem {
   merchant: string
   price: number | null
   imageUrl: string
+  /** 商品上架时间（上游 createdTime 毫秒时间戳），缺失为 null */
+  createdTime: number | null
 }
 
 /** 比价接口响应：items 已按 price 升序（null 价沉底）；myPrice 为本店价格（DB 字符串解析，无效为 null） */

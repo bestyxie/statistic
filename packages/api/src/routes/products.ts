@@ -395,6 +395,8 @@ interface GxhySortItem {
   address: string | null
   price: number | null
   pics: { picList: string[] } | null
+  /** 商品上架时间（毫秒时间戳） */
+  createdTime: number | null
 }
 
 products.post('/:id/price-compare', async (c) => {
@@ -436,6 +438,7 @@ products.post('/:id/price-compare', async (c) => {
       merchant: s.address || '',
       price: typeof s.price === 'number' ? s.price : null,
       imageUrl: (s.pics && s.pics.picList[0]) || '',
+      createdTime: typeof s.createdTime === 'number' ? s.createdTime : null,
     }))
     result = { items, myPrice: Number.isFinite(myPrice) ? myPrice : null }
   } catch {

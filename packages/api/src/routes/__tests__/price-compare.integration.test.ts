@@ -10,6 +10,7 @@ interface GxhyItem {
   address: string
   price: number | null
   pics: { picList: string[] }
+  createdTime: number | null
 }
 
 function gxhyBody(sortList: GxhyItem[] | null): string {
@@ -45,9 +46,9 @@ describe('POST /products/:id/price-compare', () => {
         return new Response(new Uint8Array([1, 2, 3]))
       }
       return new Response(gxhyBody([
-        { title: '贵的短标题', description: '贵同款完整描述', address: '档口乙', price: 300, pics: { picList: ['http://img.example.com/2.jpg'] } },
-        { title: '便宜的短标题', description: '便宜同款完整描述', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] } },
-        { title: '无价短标题', description: null, address: '档口丙', price: null, pics: { picList: ['http://img.example.com/3.jpg'] } },
+        { title: '贵的短标题', description: '贵同款完整描述', address: '档口乙', price: 300, pics: { picList: ['http://img.example.com/2.jpg'] }, createdTime: 1796107649000 },
+        { title: '便宜的短标题', description: '便宜同款完整描述', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] }, createdTime: 1795665961000 },
+        { title: '无价短标题', description: null, address: '档口丙', price: null, pics: { picList: ['http://img.example.com/3.jpg'] }, createdTime: null },
       ]))
     })
 
@@ -63,6 +64,7 @@ describe('POST /products/:id/price-compare', () => {
       merchant: '档口乙',
       price: 300,
       imageUrl: 'http://img.example.com/2.jpg',
+      createdTime: 1796107649000,
     })
 
     // 第二跳 fetch：FormData 携带 file + index=0

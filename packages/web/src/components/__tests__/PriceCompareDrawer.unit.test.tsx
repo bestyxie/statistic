@@ -30,9 +30,9 @@ const product: Product = {
 const result: PriceCompareResult = {
   myPrice: 160,
   items: [
-    { description: '贵同款描述', merchant: '档口乙', price: 300, imageUrl: 'http://img.example.com/2.jpg' },
-    { description: '便宜同款描述', merchant: '档口甲', price: 80, imageUrl: 'http://img.example.com/1.jpg' },
-    { description: '无价同款描述', merchant: '档口丙', price: null, imageUrl: 'http://img.example.com/3.jpg' },
+    { description: '贵同款描述', merchant: '档口乙', price: 300, imageUrl: 'http://img.example.com/2.jpg', createdTime: 1796107649000 },
+    { description: '便宜同款描述', merchant: '档口甲', price: 80, imageUrl: 'http://img.example.com/1.jpg', createdTime: 1795665961000 },
+    { description: '无价同款描述', merchant: '档口丙', price: null, imageUrl: 'http://img.example.com/3.jpg', createdTime: null },
   ],
 }
 
@@ -71,6 +71,11 @@ describe('PriceCompareDrawer', () => {
     const expensive = screen.getByText('¥300')
     expect(expensive.className).toContain('text-gray-500')
     expect(screen.getByText('—')).toBeInTheDocument()
+
+    // 展示商品上架时间；缺失（null）的不显示
+    expect(screen.getByText('上架 2026-12-01')).toBeInTheDocument()
+    expect(screen.getByText('上架 2026-11-26')).toBeInTheDocument()
+    expect(screen.queryByText('上架 -')).toBeNull()
   })
 
   it('请求失败显示错误与重试按钮，重试成功后渲染结果', async () => {
@@ -94,7 +99,7 @@ describe('PriceCompareDrawer', () => {
   it('结果描述去换行单行截断，悬停浮层显示完整原文', async () => {
     vi.mocked(api.priceCompare).mockResolvedValueOnce({
       myPrice: null,
-      items: [{ description: '福袋托特\n松弛感通勤天花板', merchant: '档口甲', price: 80, imageUrl: '' }],
+      items: [{ description: '福袋托特\n松弛感通勤天花板', merchant: '档口甲', price: 80, imageUrl: '', createdTime: null }],
     })
     render(<PriceCompareDrawer product={product} onClose={() => {}} />)
 

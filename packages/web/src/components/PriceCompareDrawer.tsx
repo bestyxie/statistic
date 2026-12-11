@@ -21,6 +21,12 @@ interface Props {
 /** 有报价的结果项（null 价已过滤，便于比较与取最低价） */
 type PricedItem = PriceCompareItem & { price: number }
 
+function formatDate(ts: number): string {
+  const d = new Date(ts)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 export default function PriceCompareDrawer({ product, onClose }: Props) {
   const { show: showImage } = useImagePreview()
   const [result, setResult] = useState<PriceCompareResult | null>(null)
@@ -123,6 +129,9 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
                       <span className={`text-sm font-medium shrink-0 ${cheaper ? 'text-red-600' : 'text-gray-500'}`}>
                         {item.price !== null ? `¥${item.price}` : '—'}
                       </span>
+                      {item.createdTime !== null && (
+                        <span className="shrink-0 text-xs text-gray-400" title="商品上架时间">上架 {formatDate(item.createdTime)}</span>
+                      )}
                     </li>
                   )
                 })}
