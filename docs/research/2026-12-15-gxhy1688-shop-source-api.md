@@ -117,8 +117,11 @@ curl -s -X POST 'https://gxhy1688.com/personProduct/getPersonProductByType.actio
    b. `POST /personProduct/V4/addProduct.action`：`{description, pictureCount:"<实际张数>", mediaType:"0", categoryId:"0", crowdId:"0", feeShopping:"1", state:"1", gVos:[{specName:"默认规格", specGoodsPrice:<源price>, specGoodsStorage:99}], labels:[], res, serviceId, term, tid, address}` → 拿 `pid` + `code`。**价格必须放 gVos[0].specGoodsPrice，顶层 price 不落库**
    c. 逐图 `POST https://yxcapp.cn/fileUpload/upload.action`：FormData `{file, name:"N.jpg", pid, authorizedCode:Base64(code), pc_private_product_flag:true}` + **JSESSIONID Cookie**（实测不带返回 U1008）
    d. `POST /personProduct/updateStatus.action {id: pid, status:"1"}` 上架——不调这步商品不出现在列表
-   e. 出错清理：`POST /personProduct/deleteArray.action`，body 为 `["<pid>"]`
-5. **细节映射**：源 `title+description` → 目标 `description`（一处即可，目标站 title 由 description 生成）；源图片已是 960 压缩档，可直传；`res` 用源行 `res` 字段（如 `756x1270`）
+   e. **挂标签必须走独立端点**：`POST /personProduct/addPersonProductsWithLabel.action`，body `{"label":["<label_id>"],"product":["<pid>"]}`（均为字符串数组）。addProduct/update.action 里带 `labels` 参数**不生效**（形状正确也不挂）。标签对象从 `getUserlabelsWithProduct {uid}` 取
+   f. 出错清理：`POST /personProduct/deleteArray.action`，body 为 `["<pid>"]`
+6. **售后/发货时效（serviceId/term）仅市场源账号可用**：普通账号（`marketSource:false, wsSource:false`，角色"普通用户"）后端直接忽略这两个字段（实测 addProduct 带 `serviceId:"1", term:1` 落库为 null）。选项字典：`GET gz.aliyizhan.com/marketTypeStore/getAllTypeAndCrowdAttr` → `data.service`（"7天可退换"=id "1"）/ `data.term`（"24小时内发货"=id 1）。源站商品能显示这些标识是因为它是市场源；普通账号要在商品上表达只能写进 description
+7. **验证口径**：`getPersonProductByType` 列表和 `getPersonProduct {code}` 详情都**不回填 labels 投影**（全空，不代表没挂上）；验证标签要用 `POST /personProduct/getPersonProductByLabelV3WithTotal.action` `{pageSize, uid, labelId:["<id>"], holder:<uid>, type:0, pageIndex:0, state:"", startTime:"", endTime:"}`；`getUserlabelsWithProduct` 的 productCount 也不准（缓存）
+8. **细节映射**：源 `title+description` → 目标 `description`（一处即可，目标站 title 由 description 生成）；源图片已是 960 压缩档，可直传；`res` 用源行 `res` 字段（如 `756x1270`）；源图可能有重复（实测一件 5 图商品 0-3.jpg 为同一张 md5，店主重复上传），忠实搬运即可
 
 ## 7. 待验证 / 风险
 
