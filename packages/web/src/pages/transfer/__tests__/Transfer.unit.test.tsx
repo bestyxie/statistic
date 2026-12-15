@@ -81,6 +81,7 @@ describe('Transfer 页面', () => {
 
     await waitFor(() => expect(api.transferProduct).toHaveBeenCalledWith({
       source_uid: 'uid-a', source_code: '1259736886', price: 888, labels: ['3395367'], description: '源头工厂直销',
+      term: 1, service_id: '1',
     }))
     // 队列展示成功 + 新编码
     expect(await screen.findByText('1265240058')).toBeInTheDocument()

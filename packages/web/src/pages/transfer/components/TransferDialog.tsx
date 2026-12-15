@@ -1,10 +1,14 @@
 import { useState } from 'react'
+import { TRANSFER_DEFAULT_SERVICE_ID, TRANSFER_DEFAULT_TERM, TRANSFER_SERVICE_OPTIONS, TRANSFER_TERM_OPTIONS } from '@statistic/shared'
 import type { TransferLabel, TransferSourceProduct } from '@statistic/shared'
 import Modal from '../../../components/ui/Modal'
 
 export interface TransferPlan {
   items: { code: string; price: number; description: string }[]
   labels: string[]
+  /** 发货时效（term 数字）/ 售后服务（serviceId 字符串），默认 24小时内发货 + 7天可退换 */
+  term: number
+  serviceId: string
 }
 
 interface TransferDialogProps {
@@ -24,6 +28,8 @@ export default function TransferDialog({ items, labels, onClose, onSubmit }: Tra
   const [description, setDescription] = useState(single ? items[0].description : '')
   const [mode, setMode] = useState<PriceMode>('keep')
   const [minus, setMinus] = useState('10')
+  const [term, setTerm] = useState<number>(TRANSFER_DEFAULT_TERM)
+  const [serviceId, setServiceId] = useState<string>(TRANSFER_DEFAULT_SERVICE_ID)
   const [selectedLabels, setSelectedLabels] = useState<Set<string>>(new Set())
 
   const minusN = Number(minus) || 0
@@ -107,6 +113,36 @@ export default function TransferDialog({ items, labels, onClose, onSubmit }: Tra
           )}
         </div>
 
+        {/* 发货时效 + 售后服务 */}
+        <div className="flex gap-4">
+          <div className="flex-1">
+            <label className="block text-xs font-medium text-gray-500 mb-1">发货时效</label>
+            <select
+              aria-label="发货时效"
+              value={term}
+              onChange={(e) => setTerm(Number(e.target.value))}
+              className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {TRANSFER_TERM_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex-1">
+            <label className="block text-xs font-medium text-gray-500 mb-1">售后服务</label>
+            <select
+              aria-label="售后服务"
+              value={serviceId}
+              onChange={(e) => setServiceId(e.target.value)}
+              className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {TRANSFER_SERVICE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         {/* 标签 */}
         <div>
           <label className="block text-xs font-medium text-gray-500 mb-1">挂标签（可空，多选）</label>
@@ -149,7 +185,7 @@ export default function TransferDialog({ items, labels, onClose, onSubmit }: Tra
       <div className="flex justify-end gap-2 mt-5">
         <button onClick={onClose} className="px-4 py-2 border border-gray-300 rounded-md text-sm text-gray-600 hover:bg-gray-50">取 消</button>
         <button
-          onClick={() => onSubmit({ items: planItems, labels: [...selectedLabels] })}
+          onClick={() => onSubmit({ items: planItems, labels: [...selectedLabels], term, serviceId })}
           disabled={invalid}
           className="px-4 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
         >确认搬运</button>

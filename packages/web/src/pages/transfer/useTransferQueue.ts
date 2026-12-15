@@ -18,6 +18,9 @@ export interface QueueInput {
   price: number
   sourceUid: string
   labels: string[]
+  /** 发货时效（term）与售后服务（serviceId），弹窗里选定的计划值 */
+  term: number
+  serviceId: string
 }
 
 /** request() 抛错时挂的 status 字段（见 lib/api.ts） */
@@ -59,6 +62,8 @@ export function useTransferQueue(onFinish?: () => void) {
         price: input.price,
         labels: input.labels,
         description: input.description,
+        term: input.term,
+        service_id: input.serviceId,
         ...(force ? { force: true } : {}),
       })
       patch(input.code, { status: 'success', newCode: result.product.code })

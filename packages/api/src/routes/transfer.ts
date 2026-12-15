@@ -1,11 +1,12 @@
 import { Hono } from 'hono'
 import { decodeWxtResponse, postWxt, WXT_KEY } from '../utils/wxt'
 import { encrypt } from '../utils/crypto'
+import { TRANSFER_DEFAULT_SERVICE_ID, TRANSFER_DEFAULT_TERM, TRANSFER_SERVICE_OPTIONS, TRANSFER_TERM_OPTIONS } from '../../../shared/src/index'
 import type { SourceShop, TransferRecord, TransferSourceProduct } from '../../../shared/src/index'
 
 type Env = { DB: D1Database }
 
-/** 目标账号（普通用户，serviceId/term 后端忽略不传） */
+/** 目标账号 */
 const MY_UID = '79fdffdf554a48559b505e136a79d090'
 /** 硬编码会话（与 products.ts 同模式，失效时人工替换） */
 const YXCAPP_COOKIE = 'JSESSIONID=aa07b801-7111-4770-9939-64ce88359c6d'
@@ -215,12 +216,19 @@ transfer.post('/', async (c) => {
     labels?: string[]
     description?: string
     force?: boolean
+    /** 发货时效（term）/ 售后服务（serviceId），缺省 24小时内发货 + 7天可退换 */
+    term?: number
+    service_id?: string
   }>()
 
   if (!body.source_code) return c.json({ error: '请提供 source_code' }, 400)
   if (!body.source_uid) return c.json({ error: '请提供 source_uid' }, 400)
   if (typeof body.price !== 'number' || body.price <= 0) return c.json({ error: '价格必须为正数' }, 400)
   const labels = Array.isArray(body.labels) ? body.labels : []
+  const term = body.term ?? TRANSFER_DEFAULT_TERM
+  const serviceId = body.service_id ?? TRANSFER_DEFAULT_SERVICE_ID
+  if (!TRANSFER_TERM_OPTIONS.some((o) => o.value === term)) return c.json({ error: `term 不合法：${String(body.term)}` }, 400)
+  if (!TRANSFER_SERVICE_OPTIONS.some((o) => o.value === serviceId)) return c.json({ error: `service_id 不合法：${serviceId}` }, 400)
 
   // 去重：已有成功记录且未强制 → 409
   const existing = await db.prepare('SELECT * FROM transfer_records WHERE source_code = ?')
@@ -277,7 +285,9 @@ transfer.post('/', async (c) => {
       pictureCount: String(pictureCount),
       price: String(body.price),
       res: detail.res || '300x205',
+      serviceId,
       state: '1',
+      term,
       tid: '',
       address: detail.address || '',
     })

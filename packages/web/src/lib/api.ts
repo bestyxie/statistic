@@ -334,6 +334,6 @@ export const api = {
   },
   getTransferLabels: () =>
     request<{ labels: TransferLabel[] }>('/transfer/labels'),
-  transferProduct: (data: { source_uid: string; source_code: string; price: number; labels: string[]; description?: string; force?: boolean }) =>
+  transferProduct: (data: { source_uid: string; source_code: string; price: number; labels: string[]; description?: string; term?: number; service_id?: string; force?: boolean }) =>
     request<TransferResult>('/transfer', { method: 'POST', body: JSON.stringify(data) }),
 }

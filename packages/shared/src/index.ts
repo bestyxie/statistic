@@ -431,3 +431,22 @@ export interface TransferResult {
   record: TransferRecord
   product: { pid: string; code: string }
 }
+
+/** 搬运：发货时效选项（addProduct 的 term；字典 getAllTypeAndCrowdAttr data.term。2026-12-15 实测普通账号也生效，列表回填 termName） */
+export const TRANSFER_TERM_OPTIONS = [
+  { value: 1, label: '24小时内发货' },
+  { value: 2, label: '48小时内发货' },
+  { value: 5, label: '72小时内发货' },
+  { value: 3, label: '7天内发货' },
+  { value: 4, label: '15天内发货' },
+] as const
+
+/** 搬运：售后服务选项（addProduct 的 serviceId；字典 data.service，hid 的换款/换码不暴露） */
+export const TRANSFER_SERVICE_OPTIONS = [
+  { value: '1', label: '7天可退换' },
+  { value: '5', label: '15天可退换' },
+  { value: '6', label: '定制款' },
+] as const
+
+export const TRANSFER_DEFAULT_TERM = 1
+export const TRANSFER_DEFAULT_SERVICE_ID = '1'

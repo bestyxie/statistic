@@ -348,7 +348,7 @@ describe('POST /transfer', () => {
     expect(body.record.new_pid).toBe('new-pid')
     expect(body.product).toEqual({ pid: 'new-pid', code: '1265240058' })
 
-    // addProduct 参数：价格在 gVos[0].specGoodsPrice，描述为用户改后的
+    // addProduct 参数：价格在 gVos[0].specGoodsPrice，描述为用户改后的；时效/售后默认值
     const addCall = fetchMock.mock.calls.find((c) => c[0] === YXCAPP_ADD) as [string, RequestInit]
     const addBody = JSON.parse(addCall[1].body as string)
     expect(addBody).toMatchObject({
@@ -357,6 +357,8 @@ describe('POST /transfer', () => {
       pictureCount: '2',
       gVos: [{ specName: '默认规格', specGoodsPrice: 878, specGoodsStorage: 99 }],
       labels: [],
+      term: 1,
+      serviceId: '1',
     })
 
     // 两次上传：FormData 带 name/pid/authorizedCode(Base64(code))
@@ -378,6 +380,26 @@ describe('POST /transfer', () => {
     // 记录落库
     const record = await db.prepare('SELECT * FROM transfer_records WHERE source_code = ?').bind('1259736886').first<{ status: string; new_code: string; labels: string; price: number }>()
     expect(record).toMatchObject({ status: 'success', new_code: '1265240058', labels: '["3395367"]', price: 878 })
+  })
+
+  it('传 term/service_id 时按所选值建品（72小时 + 15天可退换）', async () => {
+    mockHappyPath(['3395367'])
+
+    const res = await call({ ...baseBody, term: 5, service_id: '5' })
+
+    expect(res.status).toBe(200)
+    const addCall = fetchMock.mock.calls.find((c) => c[0] === YXCAPP_ADD) as [string, RequestInit]
+    const addBody = JSON.parse(addCall[1].body as string)
+    expect(addBody.term).toBe(5)
+    expect(addBody.serviceId).toBe('5')
+  })
+
+  it('term/service_id 不在选项字典内返回 400', async () => {
+    const res = await call({ ...baseBody, term: 99 })
+
+    expect(res.status).toBe(400)
+    const body = await res.json() as { error: string }
+    expect(body.error).toContain('term')
   })
 
   it('无标签时跳过挂标签步骤', async () => {

@@ -56,7 +56,19 @@ describe('TransferDialog 单件', () => {
     expect(props.onSubmit).toHaveBeenCalledWith({
       items: [{ code: '1259736886', price: 878, description: '改价后描述' }],
       labels: ['3395367'],
+      term: 1,
+      serviceId: '1',
     })
+  })
+
+  it('发货时效/售后服务默认 24小时内发货 + 7天可退换，改选后随提交传出', () => {
+    const props = setup([item()])
+    expect(screen.getByLabelText('发货时效')).toHaveValue('1')
+    expect(screen.getByLabelText('售后服务')).toHaveValue('1')
+    fireEvent.change(screen.getByLabelText('发货时效'), { target: { value: '5' } })
+    fireEvent.change(screen.getByLabelText('售后服务'), { target: { value: '5' } })
+    fireEvent.click(screen.getByText('确认搬运'))
+    expect(props.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ term: 5, serviceId: '5' }))
   })
 
   it('价格非法时确认禁用', () => {
@@ -96,6 +108,8 @@ describe('TransferDialog 批量', () => {
         { code: '222', price: 46, description: batch[1].description },
       ],
       labels: ['1122'],
+      term: 1,
+      serviceId: '1',
     })
   })
 

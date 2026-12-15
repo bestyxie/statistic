@@ -95,6 +95,8 @@ export default function Transfer() {
       price: p.price,
       sourceUid: currentUid,
       labels: plan.labels,
+      term: plan.term,
+      serviceId: plan.serviceId,
     })))
     setDialogItems(null)
   }

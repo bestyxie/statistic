@@ -21,6 +21,8 @@ function input(overrides: Partial<QueueInput> = {}): QueueInput {
     price: 878,
     sourceUid: 'uid-a',
     labels: ['3395367'],
+    term: 1,
+    serviceId: '1',
     ...overrides,
   }
 }
@@ -56,14 +58,15 @@ describe('useTransferQueue', () => {
     expect(result.current.items[1].newCode).toBe('2')
   })
 
-  it('请求参数带 source_uid/code/price/labels/description', async () => {
+  it('请求参数带 source_uid/code/price/labels/description/term/service_id', async () => {
     vi.mocked(api.transferProduct).mockResolvedValue(okResult())
     const { result } = renderHook(() => useTransferQueue())
 
     act(() => result.current.enqueue([input({ description: '改价描述' })]))
     await waitFor(() => expect(result.current.items[0].status).toBe('success'))
     expect(api.transferProduct).toHaveBeenCalledWith({
-      source_uid: 'uid-a', source_code: '1259736886', price: 878, labels: ['3395367'], description: '改价描述', force: undefined,
+      source_uid: 'uid-a', source_code: '1259736886', price: 878, labels: ['3395367'], description: '改价描述',
+      term: 1, service_id: '1', force: undefined,
     })
   })
 
