@@ -373,6 +373,42 @@ export class LocalD1 implements D1Database {
       this.dirty = true
     }
 
+    // Migrate: create source_shops and transfer_records if missing
+    const sourceShopTable = this.db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='source_shops'")
+    if (sourceShopTable.length === 0) {
+      this.db.run(`
+        CREATE TABLE source_shops (
+          uid TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          icon_url TEXT DEFAULT '',
+          last_used_at TEXT NOT NULL DEFAULT (datetime('now')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      `)
+      this.dirty = true
+    }
+
+    const transferRecordTable = this.db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='transfer_records'")
+    if (transferRecordTable.length === 0) {
+      this.db.run(`
+        CREATE TABLE transfer_records (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_code TEXT NOT NULL,
+          source_uid TEXT NOT NULL,
+          new_pid TEXT DEFAULT '',
+          new_code TEXT DEFAULT '',
+          price INTEGER NOT NULL,
+          labels TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL DEFAULT 'pending',
+          error TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE(source_code)
+        )
+      `)
+      this.dirty = true
+    }
+
     // Auto-save every 5 seconds if dirty（仅持久化模式）
     if (this.dbPath) {
       setInterval(() => { if (this.dirty) this.save() }, 5000)
