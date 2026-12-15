@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { TransferSourceProduct } from '@statistic/shared'
+import type { TransferShopLabel, TransferSourceProduct } from '@statistic/shared'
+import SearchableSelect from '../../../components/SearchableSelect'
 
 interface SourceProductGridProps {
   items: TransferSourceProduct[]
@@ -8,6 +9,10 @@ interface SourceProductGridProps {
   keyword: string
   onKeywordChange: (v: string) => void
   onSearch: () => void
+  /** 源店铺自己的标签（本次浏览接口带回） */
+  shopLabels: TransferShopLabel[]
+  label: string
+  onLabelChange: (labelId: string) => void
   page: number
   hasMore: boolean
   onPrev: () => void
@@ -16,9 +21,10 @@ interface SourceProductGridProps {
   onBatchTransfer: (items: TransferSourceProduct[]) => void
 }
 
-/** 源店铺商品网格：搜索、翻页、多选、单件/批量搬运入口 */
+/** 源店铺商品网格：搜索、标签筛选、翻页、多选、单件/批量搬运入口 */
 export default function SourceProductGrid({
   items, loading, error, keyword, onKeywordChange, onSearch,
+  shopLabels, label, onLabelChange,
   page, hasMore, onPrev, onNext, onTransfer, onBatchTransfer,
 }: SourceProductGridProps) {
   // 勾选按 code 记账；展示与提交都以「当前 items ∩ selected」为准，
@@ -39,16 +45,25 @@ export default function SourceProductGrid({
   return (
     <div className="bg-white rounded-lg border border-gray-200 p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 flex-1 max-w-xs">
+        <div className="flex items-center gap-1 flex-1 max-w-md">
           <input
             type="text"
             value={keyword}
             onChange={(e) => onKeywordChange(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && onSearch()}
             placeholder="搜索商品描述..."
-            className="border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 flex-1"
+            className="border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 flex-1 min-w-[140px]"
           />
           <button onClick={onSearch} className="px-3 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 shrink-0">搜索</button>
+          <SearchableSelect
+            className="w-40 shrink-0"
+            options={[{ value: '', label: '全部标签' }, ...shopLabels.map((l) => ({ value: l.label_id, label: l.label_name, image: l.label_url || undefined }))]}
+            value={label}
+            onChange={onLabelChange}
+            placeholder="全部标签"
+            searchPlaceholder="搜索标签..."
+            emptyText="无匹配标签"
+          />
         </div>
         <div className="flex items-center gap-1">
           <span className="text-xs text-gray-500 mr-1">第 {page} 页</span>

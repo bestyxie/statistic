@@ -1,5 +1,5 @@
 import CryptoJS from 'crypto-js'
-import type { Shop, Product, ProductNote, DashboardData, ExternalProduct, ExternalData, Visitor, ProductLabel, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem, PriceCompareResult, DailyProductsResult, SourceShop, TransferSourceProduct, TransferLabel, TransferResult } from '@statistic/shared'
+import type { Shop, Product, ProductNote, DashboardData, ExternalProduct, ExternalData, Visitor, ProductLabel, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem, PriceCompareResult, DailyProductsResult, SourceShop, TransferSourceProduct, TransferShopLabel, TransferLabel, TransferResult } from '@statistic/shared'
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api'
 const ENCRYPT_KEY = 'wxtdefgabcdawn12'
@@ -326,10 +326,11 @@ export const api = {
     request<{ shops: SourceShop[] }>('/transfer/shops'),
   deleteTransferShop: (uid: string) =>
     request<{ message: string }>(`/transfer/shops/${uid}`, { method: 'DELETE' }),
-  getTransferSourceList: (uid: string, page?: number, keyword?: string) => {
+  getTransferSourceList: (uid: string, page?: number, keyword?: string, label?: string) => {
     const q = new URLSearchParams({ uid, page: String(page || 1) })
     if (keyword) q.set('keyword', keyword)
-    return request<{ shop: { uid: string; name: string; icon_url: string }; items: TransferSourceProduct[]; has_more: boolean }>(`/transfer/source/list?${q.toString()}`)
+    if (label) q.set('label', label)
+    return request<{ shop: { uid: string; name: string; icon_url: string; labels: TransferShopLabel[] }; items: TransferSourceProduct[]; has_more: boolean }>(`/transfer/source/list?${q.toString()}`)
   },
   getTransferLabels: () =>
     request<{ labels: TransferLabel[] }>('/transfer/labels'),

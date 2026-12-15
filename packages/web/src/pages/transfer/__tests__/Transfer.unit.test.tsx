@@ -52,7 +52,7 @@ describe('Transfer 页面', () => {
     vi.mocked(api.getTransferShops).mockResolvedValue({ shops: [SHOP] })
     vi.mocked(api.getTransferLabels).mockResolvedValue({ labels: [{ label_id: '3395367', label_name: '宝格丽', sort: 22 }] })
     vi.mocked(api.getTransferSourceList).mockResolvedValue({
-      shop: { uid: 'uid-a', name: '欧美皮具', icon_url: '' },
+      shop: { uid: 'uid-a', name: '欧美皮具', icon_url: '', labels: [{ label_id: '4190557', label_name: '古奇', label_url: '', sort: 0 }] },
       items: [srcItem()],
       has_more: false,
     })
@@ -65,7 +65,7 @@ describe('Transfer 页面', () => {
     await waitFor(() => expect(api.getTransferLabels).toHaveBeenCalled())
 
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
-    await waitFor(() => expect(api.getTransferSourceList).toHaveBeenCalledWith('uid-a', 1, ''))
+    await waitFor(() => expect(api.getTransferSourceList).toHaveBeenCalledWith('uid-a', 1, '', ''))
     expect(await screen.findByText('源头工厂直销')).toBeInTheDocument()
   })
 
@@ -86,6 +86,16 @@ describe('Transfer 页面', () => {
     expect(await screen.findByText('1265240058')).toBeInTheDocument()
     // 成功后重拉列表刷新「已搬运」角标
     await waitFor(() => expect(api.getTransferSourceList).toHaveBeenCalledTimes(2))
+  })
+
+  it('切源店标签触发按 label_id 重拉列表', async () => {
+    render(<Transfer />)
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
+    await screen.findByText('源头工厂直销')
+
+    fireEvent.click(screen.getByText('全部标签'))
+    fireEvent.click(screen.getByText('古奇'))
+    await waitFor(() => expect(api.getTransferSourceList).toHaveBeenLastCalledWith('uid-a', 1, '', '4190557'))
   })
 
   it('移除店铺调删除接口并刷新', async () => {

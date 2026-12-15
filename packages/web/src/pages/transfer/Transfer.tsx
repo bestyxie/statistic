@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { SourceShop, TransferLabel, TransferSourceProduct } from '@statistic/shared'
+import type { SourceShop, TransferLabel, TransferShopLabel, TransferSourceProduct } from '@statistic/shared'
 import { api } from '../../lib/api'
 import ShopPicker from './components/ShopPicker'
 import SourceProductGrid from './components/SourceProductGrid'
@@ -13,6 +13,8 @@ export default function Transfer() {
   const [labels, setLabels] = useState<TransferLabel[]>([])
   const [currentUid, setCurrentUid] = useState('')
   const [shopName, setShopName] = useState('')
+  const [shopLabels, setShopLabels] = useState<TransferShopLabel[]>([])
+  const [label, setLabel] = useState('')
   const [items, setItems] = useState<TransferSourceProduct[]>([])
   const [loading, setLoading] = useState(false)
   const [browsing, setBrowsing] = useState(false)
@@ -29,15 +31,16 @@ export default function Transfer() {
     } catch { /* 店铺列表失败不阻塞浏览 */ }
   }, [])
 
-  const loadList = useCallback(async (uid: string, p: number, kw: string) => {
+  const loadList = useCallback(async (uid: string, p: number, kw: string, lb: string) => {
     setBrowsing(true)
     setLoading(true)
     setError('')
     try {
-      const res = await api.getTransferSourceList(uid, p, kw)
+      const res = await api.getTransferSourceList(uid, p, kw, lb)
       setItems(res.items)
       setHasMore(res.has_more)
       setShopName(res.shop.name)
+      setShopLabels(res.shop.labels)
     } catch (e) {
       setItems([])
       setHasMore(false)
@@ -55,9 +58,9 @@ export default function Transfer() {
 
   // 队列跑完：刷新列表「已搬运」角标 + 店铺累计数
   const handleQueueFinish = useCallback(() => {
-    if (currentUid) void loadList(currentUid, page, keyword)
+    if (currentUid) void loadList(currentUid, page, keyword, label)
     void refreshShops()
-  }, [currentUid, page, keyword, loadList, refreshShops])
+  }, [currentUid, page, keyword, label, loadList, refreshShops])
 
   const queue = useTransferQueue(handleQueueFinish)
 
@@ -65,7 +68,8 @@ export default function Transfer() {
     setCurrentUid(uid)
     setPage(1)
     setKeyword('')
-    void loadList(uid, 1, '')
+    setLabel('')
+    void loadList(uid, 1, '', '')
     void refreshShops()
   }
 
@@ -118,21 +122,28 @@ export default function Transfer() {
           error={error}
           keyword={keyword}
           onKeywordChange={setKeyword}
+          shopLabels={shopLabels}
+          label={label}
+          onLabelChange={(v) => {
+            setLabel(v)
+            setPage(1)
+            void loadList(currentUid, 1, keyword, v)
+          }}
           onSearch={() => {
             setPage(1)
-            void loadList(currentUid, 1, keyword)
+            void loadList(currentUid, 1, keyword, label)
           }}
           page={page}
           hasMore={hasMore}
           onPrev={() => {
             const p = Math.max(page - 1, 1)
             setPage(p)
-            void loadList(currentUid, p, keyword)
+            void loadList(currentUid, p, keyword, label)
           }}
           onNext={() => {
             const p = page + 1
             setPage(p)
-            void loadList(currentUid, p, keyword)
+            void loadList(currentUid, p, keyword, label)
           }}
           onTransfer={(item) => setDialogItems([item])}
           onBatchTransfer={(list) => setDialogItems(list)}

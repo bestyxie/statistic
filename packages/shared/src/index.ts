@@ -402,6 +402,14 @@ export interface TransferLabel {
   sort: number
 }
 
+/** 搬运：源店铺的标签（myStoreInfoV2 userLabel 映射，列表筛选用；productCount 服务端全 0 不可信故丢弃） */
+export interface TransferShopLabel {
+  label_id: string
+  label_name: string
+  label_url: string
+  sort: number
+}
+
 /** 搬运：一条搬运记录 */
 export interface TransferRecord {
   id: number

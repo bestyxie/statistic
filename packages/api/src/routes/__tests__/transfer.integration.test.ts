@@ -50,7 +50,16 @@ function sourceRow(overrides: Record<string, unknown> = {}) {
 }
 
 function storeResp() {
-  return wxtResp({ success: true, data: { user: { nickName: '欧美皮具', iconUrl: 'http://icon.png' } } })
+  return wxtResp({
+    success: true,
+    data: {
+      user: { nickName: '欧美皮具', iconUrl: 'http://icon.png' },
+      userLabel: [
+        { label_id: '4190557', uid: SRC_UID, label_name: '古奇', label_url: 'http://label/1.jpg', sort: 0, productCount: 0 },
+        { label_id: '4190391', uid: SRC_UID, label_name: '路易威登', label_url: 'http://label/2.jpg', sort: 1, productCount: 0 },
+      ],
+    },
+  })
 }
 
 describe('GET /transfer/shops', () => {
@@ -132,11 +141,17 @@ describe('GET /transfer/source/list', () => {
 
     expect(res.status).toBe(200)
     const body = await res.json() as {
-      shop: { uid: string; name: string; icon_url: string }
+      shop: { uid: string; name: string; icon_url: string; labels: { label_id: string; label_name: string }[] }
       items: { code: string; transferred: boolean; is_video: boolean }[]
       has_more: boolean
     }
-    expect(body.shop).toEqual({ uid: SRC_UID, name: '欧美皮具', icon_url: 'http://icon.png' })
+    expect(body.shop).toEqual({
+      uid: SRC_UID, name: '欧美皮具', icon_url: 'http://icon.png',
+      labels: [
+        { label_id: '4190557', label_name: '古奇', label_url: 'http://label/1.jpg', sort: 0 },
+        { label_id: '4190391', label_name: '路易威登', label_url: 'http://label/2.jpg', sort: 1 },
+      ],
+    })
     expect(body.items).toHaveLength(2)
     expect(body.items[0]).toMatchObject({ code: '1259736886', transferred: true, is_video: false, price: 888, picture_count: 2, source_uid: SRC_UID })
     expect(body.items[1]).toMatchObject({ code: '222', transferred: false, is_video: true })
@@ -165,6 +180,22 @@ describe('GET /transfer/source/list', () => {
     expect(body.has_more).toBe(true)
     const listCall = fetchMock.mock.calls.find((c) => c[0] === GXHY_LIST) as [string, RequestInit]
     expect(decryptToObject(listCall[1].body as string, KEY)).toMatchObject({ keyWord: '绿色', pageIndex: 2, pageSize: 2 })
+  })
+
+  it('传 label 时按 label_id 过滤（labels:[id] + type:1）', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [sourceRow()] })
+      throw new Error('unexpected ' + url)
+    })
+
+    const res = await call(`?uid=${SRC_UID}&label=4190557`)
+
+    expect(res.status).toBe(200)
+    const listCall = fetchMock.mock.calls.find((c) => c[0] === GXHY_LIST) as [string, RequestInit]
+    expect(decryptToObject(listCall[1].body as string, KEY)).toMatchObject({
+      labels: ['4190557'], type: 1, pageIndex: 0, pageSize: 30, uid: SRC_UID,
+    })
   })
 
   it('店铺接口失败返回 400', async () => {

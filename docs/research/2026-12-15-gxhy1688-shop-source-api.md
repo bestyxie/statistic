@@ -46,7 +46,7 @@ body = AES加密的:
 
 - 响应解密后 `data` **直接是数组**（无分页信封、无 total）
 - 分页：`pageIndex` 从 0 递增，返回行数 < pageSize 即到底（实测 page0/page1 商品不同）
-- 标签过滤（源码 `shoparchclick`）：`labels: ["标签名"], type: 1`。注意：实测店铺 0/50 商品挂了标签，过滤返回空是正确行为而非参数错误
+- 标签过滤（源码 `shoparchclick`）：`labels: ["<label_id>"], type: 1`。**传 label_id 而非标签名**（2026-12-15 实测纠偏：自己店铺传 `["3395367"]`+type:1 命中 41 件、与该标签实际商品数一致；传标签名返回 0）。label_id 来自 `myStoreInfoV2` 的 `userLabel` 列表
 - 无需 Cookie、无需特殊 UA（curl 默认 UA 即可）
 
 ### 3.2 店铺信息

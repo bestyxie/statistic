@@ -1,12 +1,18 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TransferSourceProduct } from '@statistic/shared'
+import { useState } from 'react'
+import type { TransferShopLabel, TransferSourceProduct } from '@statistic/shared'
 import SourceProductGrid from '../SourceProductGrid'
 
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
+
+const shopLabels: TransferShopLabel[] = [
+  { label_id: '4190557', label_name: '古奇', label_url: '', sort: 0 },
+  { label_id: '4190391', label_name: '路易威登', label_url: '', sort: 1 },
+]
 
 function item(overrides: Partial<TransferSourceProduct> = {}): TransferSourceProduct {
   return {
@@ -23,14 +29,17 @@ function item(overrides: Partial<TransferSourceProduct> = {}): TransferSourcePro
   }
 }
 
-function setup(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> = {}) {
-  const props = {
+function setupProps(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> = {}) {
+  return {
     items: [item(), item({ code: '222', description: '第二个商品', price: 66, picture_count: 3 })],
     loading: false,
     error: '',
     keyword: '',
     onKeywordChange: vi.fn(),
     onSearch: vi.fn(),
+    shopLabels,
+    label: '',
+    onLabelChange: vi.fn(),
     page: 1,
     hasMore: true,
     onPrev: vi.fn(),
@@ -39,6 +48,10 @@ function setup(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> = {})
     onBatchTransfer: vi.fn(),
     ...overrides,
   }
+}
+
+function setup(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> = {}) {
+  const props = setupProps(overrides)
   render(<SourceProductGrid {...props} />)
   return props
 }
@@ -97,6 +110,30 @@ describe('SourceProductGrid', () => {
     expect(props.onSearch).toHaveBeenCalled()
     fireEvent.change(screen.getByPlaceholderText('搜索商品描述...'), { target: { value: '红色' } })
     expect(props.onKeywordChange).toHaveBeenCalledWith('红色')
+  })
+
+  it('源店标签下拉：展开选项、选择触发 onLabelChange（含清空）', () => {
+    // label 是受控值，用带状态的壳模拟父级回填，触发器才会显示已选标签名
+    const onChange = vi.fn()
+    const Harness = () => {
+      const [label, setLabel] = useState('')
+      return (
+        <SourceProductGrid
+          {...setupProps()}
+          label={label}
+          onLabelChange={(v) => { setLabel(v); onChange(v) }}
+        />
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getByText('全部标签'))
+    fireEvent.click(screen.getByText('路易威登'))
+    expect(onChange).toHaveBeenCalledWith('4190391')
+
+    // 选中后触发器显示标签名，再点开选「全部标签」清空筛选
+    fireEvent.click(screen.getByText('路易威登'))
+    fireEvent.click(screen.getByText('全部标签'))
+    expect(onChange).toHaveBeenLastCalledWith('')
   })
 
   it('加载中与错误态', () => {

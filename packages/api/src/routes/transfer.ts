@@ -131,6 +131,7 @@ transfer.get('/source/list', async (c) => {
   const page = Math.max(parseInt(c.req.query('page') || '1', 10) || 1, 1)
   const pageSize = Math.min(Math.max(parseInt(c.req.query('page_size') || '30', 10) || 30, 1), 50)
   const keyword = c.req.query('keyword') || ''
+  const label = c.req.query('label') || ''
 
   try {
     // 店铺信息（手动解密以区分「店铺不存在」与网络错误）
@@ -139,7 +140,7 @@ transfer.get('/source/list', async (c) => {
       headers: { 'Content-Type': 'application/wxt;charset=UTF-8' },
       body: encrypt({ userName: uid }, WXT_KEY),
     })
-    const storeEnv = await decodeWxtResponse<{ user: { nickName?: string; iconUrl?: string } }>(storeResp)
+    const storeEnv = await decodeWxtResponse<{ user: { nickName?: string; iconUrl?: string }; userLabel?: { label_id: string; label_name: string; label_url?: string; sort?: number }[] }>(storeResp)
     if (!storeEnv.success || !storeEnv.data?.user) {
       return c.json({ error: storeEnv.msg || '店铺不存在' }, 400)
     }
@@ -151,14 +152,21 @@ transfer.get('/source/list', async (c) => {
        ON CONFLICT(uid) DO UPDATE SET name = ?, icon_url = ?, last_used_at = datetime('now')`
     ).bind(uid, name, iconUrl, name, iconUrl).run()
 
+    // 标签过滤按 label_id（实测：labels:["3395367"]+type:1 命中 41 件，传名称返回 0）
     const listEnv = await postWxt<VendorProductRow[]>(GXHY_LIST_API, {
-      keyWord: keyword, pageIndex: page - 1, pageSize, uid, labels: [], type: 0, returnCount: 1,
+      keyWord: keyword, pageIndex: page - 1, pageSize, uid,
+      labels: label ? [label] : [], type: label ? 1 : 0, returnCount: 1,
     })
     const rows = listEnv.data || []
     const items = await Promise.all(rows.map((row) => mapSourceItem(db, row)))
 
     return c.json({
-      shop: { uid, name, icon_url: iconUrl },
+      shop: {
+        uid, name, icon_url: iconUrl,
+        labels: (storeEnv.data.userLabel || []).map(({ label_id, label_name, label_url, sort }) => ({
+          label_id, label_name, label_url: label_url || '', sort: sort || 0,
+        })),
+      },
       items,
       has_more: rows.length === pageSize,
     })
