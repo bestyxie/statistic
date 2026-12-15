@@ -162,7 +162,8 @@ POST /personProduct/updateStatus.action  { "id": pid, "status": params.state }
 - [x] 密文响应：`getAllTypeAndCrowdAttr`（GET）与访客接口（POST，`application/wxt`）解密成功，信封 `{encrypt, code, msg, data, success}`
 - [x] 方法约束：`queryCustomerViewByConditionV2` 仅 POST、`getAllTypeAndCrowdAttr` 仅 GET（405 实测）
 - [x] 参数敏感性：缺 `searchType` 或 body 格式不对 → 解密后 `{"msg":"服务器繁忙...","success":false}`
-- [ ] 带 uid 的 `getUserlabels` / `getPersonProductByType` 复验（等 uid）
+- [x] 带 uid 复验（uid `79fdffdf...` 由用户提供）：`getUserlabels` 返回真实标签（label_id/label_name/label_url/sort/productCount）；`getPersonProductByType` 返回真实商品。商品行约 70 字段，关键字段：`id`/`pid`、`code`、`title`、`description`、`price`(数字)、`pictureCount`、`state`(1=在架)、`labels`、`gVos`、`pics`、`address`、`mediaType`、**`uploadAuthCode`**（商品级授权码直接可取，无需自己 Base64(code)）、`isSellOut`、`sales`；`data.info.upload_count`=7719
+- [x] **authorizedCode 的三个来源**：① 账号登录响应 `data.authorizedCode`（前端拷进 sessionStorage.userInfo；**扫码登录分支不存**，但响应体里同样有，可在 DevTools Network 的 `cloudAlbumLogin.action` 响应里看到）② 每个商品：`addProduct` 响应 `data.code` 的 Base64，且商品列表行直接带 `uploadAuthCode` 字段 ③ 用于 `/user/V2/authorizeV2.action` `{uid, authorizedCode}` 会话静默续权与 `upload.action` 表单
 - [ ] addProduct 全链路（**写操作会创建真实商品，未实测**；需要时用测试描述/低价商品验证）
 - [ ] updateStatus 的 `state` 取值域（"1" 是否=上架）
 - [ ] 视频首帧封面是否必须（`private_product_video_pic_flag` 省略时的行为）
