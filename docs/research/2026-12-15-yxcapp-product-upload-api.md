@@ -1,0 +1,162 @@
+# yxcapp.cn 发布商品功能接口调研
+
+> 调研日期：2026-12-15
+> 目标页面：https://pc.yxcapp.cn/#/productUpload（云相册 PC 端「发布商品」）
+> 方法：webpack 产物静态分析（app.js / login.min.js / productUpload.min.js / vendor.js）+ 未登录探针
+> 结论可信度：接口契约来自源码逐行核对；**未做登录态实测**（需账号，见文末「待验证」）
+
+## 1. 摘要
+
+- 站点是 Vue2 + Element UI 的 webpack 多 chunk SPA；`/productUpload` 路由对应 chunk `js/productUpload.min.js`（模块 412，组件名 `Upload`）
+- API 基址 `https://yxcapp.cn`，全部 `.action` 后缀（Java 系）
+- **认证靠 Cookie 会话**（axios `withCredentials: true`），无 token 头；会话失效返回 `code: "U1008"`，前端调 `/user/V2/authorizeV2.action` 用 `{uid, authorizedCode}` 静默续权
+- **响应可能是 AES-128-ECB 加密的**：拦截器对 string 响应体用 key `wxtdefgabcdawn12` 解密后 JSON.parse——**与本项目 query-best-selling / lib/api.ts 用的 key 完全相同**，gxhy1688 / aliyizhan / yxcapp 是同一供应商生态
+- 发布商品是**四步流水**：`V4/addProduct` 建商品拿 pid → 逐文件 `fileUpload/upload.action`（FormData，带 pid + authorizedCode）→ `verifyUpload` 查已传文件名实现断点续传/重试 → 全部完成后 `updateStatus` 上架
+
+## 2. 请求封装
+
+```js
+// app.js（全局导出 postResponse / getResponse）
+function postResponse(path, data, cb, errCb) {
+  basePath = "https://yxcapp.cn"          // refund/agreeRefundv2 特例走 aliyizhan.com
+  axios.post(basePath + path, data).then(res => {
+    res.success ? cb(res)
+      : res.code === "U1008" ? reAuthorize()   // 跳登录/续权
+      : /* toast "服务器繁忙,请稍后重试!"（含中文则透传 res.msg） */
+  })
+}
+```
+
+- axios 请求拦截器统一 `withCredentials = true`（跨域携带 Cookie）
+- 响应拦截器：`typeof body === "string"` 时先 AES 解密（说明加密响应整体是一个 base64 字符串）
+
+## 3. 响应信封
+
+```jsonc
+// 明文（encrypt:false，如错误/未登录）
+{ "code": "U1008", "msg": "没有登录或登陆超时，请重新登录！", "success": false, "encrypt": false }
+// encrypt:true 时整个响应体是 base64 密文，解密后同构
+```
+
+已知业务 code：`U1008` 未登录、`V1001` 菜鸟地址/快递不匹配。
+
+## 4. 登录（前置条件）
+
+### 4.1 账号登录
+
+```
+POST https://yxcapp.cn/user/loginAuto.action?marketCode=gz
+{ "authorizedCode": "REQUEST_AUTHORIZE", "platform": "WEB", "software": "3",
+  "userName": "<手机号>", "password": "<md5(明文密码)>" }   // 模块749=手写MD5
+```
+
+成功响应 `data.user` + `data.authorizedCode`，前端存 `sessionStorage.userInfo`。
+页面另有本地 canvas 验证码（自画自校验，不参与服务端请求）。
+
+### 4.2 微信扫码
+
+```
+GET  https://yxcapp.cn/cloudAlbumAdmin/generateAdminLoginQRCode.action?appType=1&unionId=<guid>  → 二维码图
+GET  https://yxcapp.cn/user/cloudAlbumLogin.action?appType=1&unionId=<guid>                      → 每 1.5s 轮询直到成功
+```
+
+## 5. 发布商品四步流水
+
+### 5.1 表单模型（组件 data 中的 params）
+
+```js
+{
+  serviceId: "", term: "",            // 客服/有效期
+  categoryId: "0", crowdId: "0",      // 市场分类/人群属性（来自 getAllTypeAndCrowdAttr）
+  description: "",                    // 描述
+  feeShopping: "1",                   // 运费模式
+  gVos: [],                           // 规格（默认 [{specGoodsPrice:"0",...}]）
+  labels: [],                         // label_id 数组，提交前解析为完整 label 对象
+  mediaType: "0",                     // 0=图片 1=视频
+  pictureCount: "2", price: "", res: "300x205",
+  state: "1",                         // 上架状态
+  tid: "", address: ""                // address=档口名
+}
+```
+
+### 5.2 第一步：创建商品（拿 pid + code）
+
+```
+POST /personProduct/V4/addProduct.action        // 新建
+POST /personProduct/update.action               // 编辑（已带 id）
+```
+
+- 提交体 = `JSON.parse(JSON.stringify(params))` 深拷贝，`labels` 替换为按 label_id 从 `shopLabel` 解析出的对象数组
+- 成功：`data.pid`（商品 id，回填 `params.id`）、`data.code`（商品编码）
+- `authorizedCode = Base64.encode(data.code)`（模块 650 = js-base64，**不是**加密）
+- 失败：`data.msg` toast
+
+### 5.3 第二步：逐文件上传
+
+每个待传文件（status === "ready"）单独发一个 XHR：
+
+```
+POST https://yxcapp.cn/fileUpload/upload.action
+Content-Type: multipart/form-data       // withCredentials:false —— 不靠 Cookie！
+file   = <File>                          // 图片原样；视频重命名为 "1.mp4"...
+name   = <文件名>                         // 图片按序号 "0.jpg","1.jpg"...；视频封面固定 "0.jpg"
+pid    = <addProduct 返回的商品id>
+authorizedCode = <Base64(code)>
+// 附加标志（按文件类型，值均为 true）：
+pc_private_product_flag        // 普通图片
+private_product_video_flag     // 视频
+private_product_video_pic_flag // 视频封面（首帧 base64 转成的 "0.jpg"）
+```
+
+- 视频：单视频模式 `mediaType="1"`，前端抽首帧转 base64 存为 `videoPic`，先传封面再传视频；`beforeUpload` 限制视频 < 50MB
+- 图片在前端本地压缩（`fileOptions: {compress:true, width:960, height:768, quality:0.9}`）
+
+### 5.4 第三步：断点续传/重试校验
+
+```
+GET /fileUpload/verifyUpload.action?type=0&pid=<商品id>
+→ data.list = 已成功上传的文件名数组
+```
+
+- 回调里逐个 onSuccess 后调用；若当前文件名已在 list 中 → 直接标 `success` 跳过重传
+- 失败重试：`onSuccess/onError` 汇总后仍有未完成文件且 `uploadIndex <= 5` → 再跑一轮 `saveImage()`（最多重试 5 轮）
+
+### 5.5 第四步：收尾上架
+
+```
+POST /personProduct/updateStatus.action  { "id": pid, "status": params.state }
+```
+
+成功后 toast「上传成功」并跳转 `/productMgmt`（商品管理）。
+
+## 6. 配套端点（同页面用到）
+
+| 端点 | 用途 |
+|---|---|
+| `GET /myStoreV2.action` | 我的店铺信息 |
+| `POST /user/findShowMainProductType.action`、`/user/V2/isShowMainType.action` | 主分类开关/内容 |
+| `GET https://gz.aliyizhan.com/marketTypeStore/getAllTypeAndCrowdAttr` | 市场分类+人群属性（categoryId/crowdId 数据源，走 aliyizhan 域） |
+| `/productType/getUserlabels.action`（+ add/edit/deleteUserlabel、getUserlabelsWithProduct） | 店铺标签 CRUD（labels 数据源） |
+| `/personProduct/getPersonProductByType.action` / `getPersonProduct.action` / `getMyProductByCodeNumV2.action` | 编辑模式回填（路由 `?pid=`） |
+| `/personProduct/addGoodsSpecByPersonProductCode.action`、`/shopping/findGoodsSpec.action`、`/shopping/deleteGoodsSpec.action`、`/shopping/batchModifyInventorys.action` | 规格（gVos：specName/specGoodsPrice/specGoodsStorage）与库存 |
+
+## 7. 对接本项目的要点
+
+1. **会话**：Cookie（JSESSIONID 类）。现有 `query-best-selling.ts` 对 `gz.aliyizhan.com` 已用硬编码 cookie 的先例；yxcapp.cn 的 cookie 需要登录后从浏览器取，有效期未知。上传接口例外——**不依赖 Cookie**，只验 `pid + authorizedCode(=Base64(code))`，理论上拿到一次 addProduct 响应即可传文件
+2. **解密**：若响应 `encrypt:true`，密文即响应体本身（base64），用现有 `decryptToObject(cipher, 'wxtdefgabcdawn12')` 即可
+3. **登录**：若要程序化登录，`loginAuto.action` 密码做 MD5；`marketCode=gz` 与现有体系一致
+4. **上传顺序约束**：必须先 addProduct 拿 pid 再传文件，最后 updateStatus；文件名（"0.jpg" 起）与 pictureCount 需一致
+
+## 8. 待验证（需要账号）
+
+- [ ] 登录后实测 addProduct 全链路（含加密响应的真实结构：data 字段名/类型）
+- [ ] yxcapp.cn 与 gz.aliyizhan.com 的会话是否互通（同源 SSO？）——互通则现有 cookie 可直接复用
+- [ ] updateStatus 的 `state` 取值域（"1" 是否=上架）
+- [ ] 视频首帧封面是否必须（`private_product_video_pic_flag` 省略时的行为）
+
+## 附：产物文件
+
+- `https://pc.yxcapp.cn/js/app.js`（路由 + 请求封装 + 解密拦截器）
+- `https://pc.yxcapp.cn/js/login.min.js`（登录，含 MD5 模块 749）
+- `https://pc.yxcapp.cn/js/productUpload.min.js`（发布商品主逻辑，532KB）
+- `https://pc.yxcapp.cn/js/manifest.js`（chunk 名映射：1→productUpload.min.js）
