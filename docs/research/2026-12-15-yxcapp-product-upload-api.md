@@ -156,11 +156,13 @@ POST /personProduct/updateStatus.action  { "id": pid, "status": params.state }
 
 ## 8. 实测记录（2026-12-15，用户提供登录态）
 
-- [x] 会话有效性：`getUserlabels` / `getPersonProductByType` 明文返回 success（账号暂无标签、无商品）
-- [x] 互通：yxcapp JSESSIONID 调 `gz.aliyizhan.com/visitor/queryCustomerViewByConditionV2`（JSON body + okhttp UA）成功，与旧 cookie 同数据
+- [x] 会话有效性：`getUserlabels` / `getPersonProductByType` 明文返回 success——但**空列表是假象**：这两个端点（及 `myStoreV2`、`findShowMainProductType`、`getUserlabelsWithProduct`）都要求传账号 uid（`getUserlabels` 传 `{uid}`，列表传 `{pageIndex, pageSize, uid}`，`myStoreV2` 传 `{storeName: uid}`，源码均取自 `sessionStorage.userInfo.id`），缺 uid 时不报错而是静默返回空。账号实际有商品和标签
+- [x] **uid 只能从登录响应获得**（`loginAuto` 返回的 `data.user.id` 存 sessionStorage），未发现任何"当前会话用户"查询端点——对接时必须在登录环节把 uid 持久化
+- [x] 互通：yxcapp JSESSIONID 调 `gz.aliyizhan.com/visitor/queryCustomerViewByConditionV2`（JSON body + okhttp UA + `searchType` 参数）成功，与旧 cookie 同数据（ vroList 里商品真实存在，如 code 1165578169）
 - [x] 密文响应：`getAllTypeAndCrowdAttr`（GET）与访客接口（POST，`application/wxt`）解密成功，信封 `{encrypt, code, msg, data, success}`
 - [x] 方法约束：`queryCustomerViewByConditionV2` 仅 POST、`getAllTypeAndCrowdAttr` 仅 GET（405 实测）
-- [x] `isShowMainType` 裸调返回「服务器繁忙」（缺参，非鉴权问题）
+- [x] 参数敏感性：缺 `searchType` 或 body 格式不对 → 解密后 `{"msg":"服务器繁忙...","success":false}`
+- [ ] 带 uid 的 `getUserlabels` / `getPersonProductByType` 复验（等 uid）
 - [ ] addProduct 全链路（**写操作会创建真实商品，未实测**；需要时用测试描述/低价商品验证）
 - [ ] updateStatus 的 `state` 取值域（"1" 是否=上架）
 - [ ] 视频首帧封面是否必须（`private_product_video_pic_flag` 省略时的行为）
