@@ -368,3 +368,58 @@ export interface PriceCompareResult {
   items: PriceCompareItem[]
   myPrice: number | null
 }
+
+/** 搬运：源店铺（浏览过即存，按最近使用排序） */
+export interface SourceShop {
+  uid: string
+  name: string
+  icon_url: string
+  last_used_at: string
+  /** 该店累计搬运成功数（transfer_records 聚合） */
+  transfer_count: number
+}
+
+/** 搬运：源商品（gxhy1688 列表/详情行映射后的统一形状） */
+export interface TransferSourceProduct {
+  code: string
+  description: string
+  price: number | null
+  picture_count: number
+  media_type: number
+  /** media_type === 1 时为 true，前端据此禁用搬运按钮 */
+  is_video: boolean
+  pics: string[]
+  /** 归属源店铺 uid（详情行 userCode，可能为空） */
+  source_uid: string
+  /** 本地已有成功搬运记录 */
+  transferred: boolean
+}
+
+/** 搬运：自己账号的标签（getUserlabelsWithProduct 映射） */
+export interface TransferLabel {
+  label_id: string
+  label_name: string
+  sort: number
+}
+
+/** 搬运：一条搬运记录 */
+export interface TransferRecord {
+  id: number
+  source_code: string
+  source_uid: string
+  new_pid: string
+  new_code: string
+  price: number
+  labels: string[]
+  /** pending / success / failed_cleaned */
+  status: string
+  error: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** 搬运：单件搬运结果 */
+export interface TransferResult {
+  record: TransferRecord
+  product: { pid: string; code: string }
+}

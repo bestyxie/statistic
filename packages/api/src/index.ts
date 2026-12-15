@@ -7,6 +7,7 @@ import productRoutes from './routes/products'
 import statsRoutes from './routes/stats'
 import supplierRoutes from './routes/suppliers'
 import labelRoutes from './routes/labels'
+import transferRoutes from './routes/transfer'
 
 type Bindings = {
   DB: D1Database
@@ -61,5 +62,6 @@ app.route('/products', productRoutes)
 app.route('/stats', statsRoutes)
 app.route('/suppliers', supplierRoutes)
 app.route('/labels', labelRoutes)
+app.route('/transfer', transferRoutes)
 
 export default app
