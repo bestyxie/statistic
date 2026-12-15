@@ -28,45 +28,46 @@ export default function ShopPicker({ shops, currentUid, busy, onSelect, onRemove
   }
 
   return (
-    <div className="bg-white rounded-lg border border-gray-200 p-3 space-y-3">
-      <div className="flex items-center gap-2">
+    <div className="bg-white rounded-lg border border-gray-200 p-3 space-y-2">
+      <div className="flex items-center gap-2 flex-wrap">
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && !busy && browse()}
           placeholder="粘贴店铺链接或输入店铺 uid"
-          className="flex-1 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className="flex-1 min-w-[220px] border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
         <button
           onClick={browse}
           disabled={busy}
           className="px-4 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
         >浏览</button>
+        {shops.length > 0 && (
+          <>
+            <span className="w-px self-stretch bg-gray-200 shrink-0" aria-hidden="true" />
+            <select
+              value={currentUid}
+              onChange={(e) => {
+                if (e.target.value) onSelect(e.target.value)
+              }}
+              className="border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-[13rem] shrink-0"
+            >
+              <option value="">选择历史店铺</option>
+              {shops.map((s) => (
+                <option key={s.uid} value={s.uid}>{s.name}（{s.transfer_count} 件）</option>
+              ))}
+            </select>
+            <button
+              title="移除"
+              onClick={() => currentUid && onRemove(currentUid)}
+              disabled={!currentUid}
+              className="text-gray-300 hover:text-red-500 text-sm leading-none disabled:opacity-30 disabled:hover:text-gray-300 shrink-0"
+            >✕</button>
+          </>
+        )}
       </div>
       {hint && <p className="text-xs text-red-500">{hint}</p>}
-      {shops.length > 0 && (
-        <div className="flex items-center gap-2">
-          <select
-            value={currentUid}
-            onChange={(e) => {
-              if (e.target.value) onSelect(e.target.value)
-            }}
-            className="border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[12rem]"
-          >
-            <option value="">选择历史店铺</option>
-            {shops.map((s) => (
-              <option key={s.uid} value={s.uid}>{s.name}（{s.transfer_count} 件）</option>
-            ))}
-          </select>
-          <button
-            title="移除"
-            onClick={() => currentUid && onRemove(currentUid)}
-            disabled={!currentUid}
-            className="text-gray-300 hover:text-red-500 text-sm leading-none disabled:opacity-30 disabled:hover:text-gray-300"
-          >✕</button>
-        </div>
-      )}
     </div>
   )
 }

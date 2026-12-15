@@ -29,6 +29,17 @@ function setup(overrides: Partial<Parameters<typeof ShopPicker>[0]> = {}) {
 }
 
 describe('ShopPicker', () => {
+  it('输入框、浏览按钮与历史店铺下拉同一行并排', () => {
+    setup()
+    const input = screen.getByPlaceholderText('粘贴店铺链接或输入店铺 uid')
+    const select = screen.getByRole('combobox')
+    const browse = screen.getByText('浏览')
+    // 同一个 flex 容器的直接子节点 = 一行并排
+    expect(input.parentElement).toBe(select.parentElement)
+    expect(input.parentElement).toBe(browse.parentElement)
+    expect(input.parentElement?.className).toContain('flex')
+  })
+
   it('有历史店铺时显示下拉框，选项带店名与累计搬运数', () => {
     setup()
     expect(screen.getByRole('combobox')).toBeInTheDocument()
