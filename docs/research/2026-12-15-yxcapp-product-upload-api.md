@@ -156,6 +156,8 @@ POST /personProduct/updateStatus.action  { "id": pid, "status": params.state }
 
 ## 8. 实测记录（2026-12-15，用户提供登录态）
 
+> 搬图功能（别人店铺 → 自己账号）的数据源侧调研见 [2026-12-15-gxhy1688-shop-source-api.md](./2026-12-15-gxhy1688-shop-source-api.md)：gxhy1688 店铺页匿名可拉全量商品+图片直链，本文档的发布流水即目标侧。
+
 - [x] 会话有效性：`getUserlabels` / `getPersonProductByType` 明文返回 success——但**空列表是假象**：这两个端点（及 `myStoreV2`、`findShowMainProductType`、`getUserlabelsWithProduct`）都要求传账号 uid（`getUserlabels` 传 `{uid}`，列表传 `{pageIndex, pageSize, uid}`，`myStoreV2` 传 `{storeName: uid}`，源码均取自 `sessionStorage.userInfo.id`），缺 uid 时不报错而是静默返回空。账号实际有商品和标签
 - [x] **uid 只能从登录响应获得**（`loginAuto` 返回的 `data.user.id` 存 sessionStorage），未发现任何"当前会话用户"查询端点——对接时必须在登录环节把 uid 持久化
 - [x] 互通：yxcapp JSESSIONID 调 `gz.aliyizhan.com/visitor/queryCustomerViewByConditionV2`（JSON body + okhttp UA + `searchType` 参数）成功，与旧 cookie 同数据（ vroList 里商品真实存在，如 code 1165578169）

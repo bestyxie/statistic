@@ -1,0 +1,127 @@
+# gxhy1688.com 店铺页（搬图数据源）接口调研
+
+> 调研日期：2026-12-15
+> 目标页面：https://gxhy1688.com/Shopindex?uid=44c0ac3d612e4220b2507d91bd8c863d（看别人店铺）
+> 方法：webpack 产物静态分析 + curl 加密重放实测（无登录态，全部端点匿名可用）
+> 结论可信度：两个核心端点均已实测通过；参数语义来自源码逐行核对
+
+## 1. 摘要
+
+- 店铺页是 Vue2 SPA（`wxt_market`），**看店完全不需要登录**——商品列表、店铺信息、图片直链全部匿名可取
+- **与 yxcapp 的关键差异：请求体也是加密的**。yxcapp PC 端发明文 JSON；这里的 `postResponse` 默认把 `JSON.stringify(params)` 先 AES-128-ECB 加密（key 同为 `wxtdefgabcdawn12`）再发，`Content-Type: application/wxt;charset=UTF-8`。响应仍是 base64 密文（同一 key 解密）
+- 搬图所需数据一站式取齐：商品列表行自带 `pics.picList`（完整图片 URL 数组）、`description`、`price`、`pictureCount`——**不需要再调详情接口**
+
+## 2. 页面结构（找代码的路径）
+
+```html
+<!-- HTML 是无引号属性压缩，grep 'src="' 会漏 -->
+<script src=./vendor.32802404.js>   <!-- webpack runtime，2KB，含 chunk 文件名映射 -->
+<script src=./app.32802404.js>      <!-- chunk 54，路由表；/shopindex 组件 vi 是懒加载 -->
+```
+
+`vendor.32802404.js` 里的 chunk 映射：`static/js/` + `{0:"vendor-async",1:"shopindex",...}` + `.min.32802404.js`。
+`/shopindex` 路由 = `Promise.all([n.e(0),n.e(1)])` → 实际页面代码在 `static/js/shopindex.min.32802404.js`（154KB）。
+
+请求封装在 app.js（`wt`=POST / `kt`=GET，全局 `postResponse`/`getResponse`）：
+
+```js
+// Lt：请求体加密   Dt：响应体解密（key 都是 wxtdefgabcdawn12，AES-ECB-PKCS7）
+Lt(e) = AES.encrypt(JSON.stringify(e), key).toString()   // base64
+// 默认分支：headers {Content-Type: application/wxt;charset=UTF-8}, body = Lt(params)
+// 白名单（login/auth/搜索类）走明文 application/json
+// 响应：Dt(body) 解密后同 yxcapp 信封 {success, code, msg, data}，U1008 触发重登
+```
+
+## 3. 核心端点（均已实测）
+
+### 3.1 商品列表（搬图主数据源）
+
+```
+POST https://gxhy1688.com/personProduct/getPersonProductByType.action?marketCode=gz
+Content-Type: application/wxt;charset=UTF-8
+body = AES加密的:
+{ "keyWord": "", "pageIndex": 0, "pageSize": 50,
+  "uid": "<店铺uid，URL query 里那个>", "labels": [], "type": 0, "returnCount": 1 }
+```
+
+- 响应解密后 `data` **直接是数组**（无分页信封、无 total）
+- 分页：`pageIndex` 从 0 递增，返回行数 < pageSize 即到底（实测 page0/page1 商品不同）
+- 标签过滤（源码 `shoparchclick`）：`labels: ["标签名"], type: 1`。注意：实测店铺 0/50 商品挂了标签，过滤返回空是正确行为而非参数错误
+- 无需 Cookie、无需特殊 UA（curl 默认 UA 即可）
+
+### 3.2 店铺信息
+
+```
+POST https://gxhy1688.com/myStore/myStoreInfoV2.action?marketCode=gz
+body = AES加密的: { "userName": "<店铺uid>" }    // 注意字段名叫 userName，值传 uid
+```
+
+- `data.user`：店主资料（nickName、wxNumber、iconUrl…）。安全上验证过：`authorizedCode`/`sessionId`/`password` 均为 null，无泄露
+- `data.userLabel`：标签筛选列表 `{label_id, label_name, label_url, sort, productCount}`——`productCount` 服务端全填 0，不可信
+
+### 3.3 图片直链
+
+```
+http://product.aliyizhan.com/person/{uid}/{pid}/{N}.jpg    N = 0..pictureCount-1
+```
+
+- 列表行 `pics.picList` 直接给全量 URL；实测 GET 200 无需任何头（无 Referer/Cookie 校验）
+- 上传到 yxcapp 时文件名约定恰好也是 `"0.jpg","1.jpg"...`——**下载后按序号原名重传即可，无需改名**
+
+## 4. 商品行关键字段（实测 50 行样本）
+
+| 字段 | 示例 | 搬图用途 |
+|---|---|---|
+| `pid`/`id` | `"3ae23512e3eb4983971954bb868de4d9"` | 图片 URL 组成部分 |
+| `code` | `"1259736886"` | 源站商品编码（可记进描述做溯源） |
+| `title`/`description` | `"源头工厂直销…ZHL328888"` | 目标站 description 数据源（注意内含店主微信） |
+| `price` | `888`（数字） | 目标站 price |
+| `pictureCount` | `5`~`9` | 上传时的 pictureCount 参数、图片数 |
+| `mediaType` | `0`（50 行全 0，无视频样本） | 目标站 mediaType |
+| `pics.picList` | `[...0.jpg..4.jpg]` | 下载清单 |
+| `labels`/`gVos` | `[]` | 该店未用 |
+| `uploadAuthCode` | `null`（仅所有者自有列表返回） | 不需要——上传用自己 addProduct 返回的 code |
+| `collectedCount`/`downloadedCount` | 数字 | 可做选品参考 |
+
+## 5. 实测命令样板
+
+加密助手（crypto-js 取自本仓库 `packages/api` 的 node_modules，加解密对称）：
+
+```js
+// wxt.js
+const CryptoJS = require('<repo>/packages/api/node_modules/crypto-js')
+const key = CryptoJS.enc.Utf8.parse('wxtdefgabcdawn12')
+const opts = { mode: CryptoJS.mode.ECB, padding: CryptoJS.pad.Pkcs7 }
+// enc：请求体加密
+console.log(CryptoJS.AES.encrypt(CryptoJS.enc.Utf8.parse(JSON.stringify(params)), key, opts).toString())
+// dec：响应体解密
+console.log(CryptoJS.AES.decrypt(cipherBase64, key, opts).toString(CryptoJS.enc.Utf8))
+```
+
+```bash
+BODY=$(node wxt.js enc '{"pageIndex":0,"pageSize":50,"uid":"...","keyWord":"","labels":[],"type":0,"returnCount":1}')
+curl -s -X POST 'https://gxhy1688.com/personProduct/getPersonProductByType.action?marketCode=gz' \
+  -H 'Content-Type: application/wxt;charset=UTF-8' --data-raw "$BODY"
+# 响应密文存文件后 node wxt.js dec <file>
+```
+
+## 6. 搬图全链路设计（源 + 目标拼装）
+
+输入只要一个源 uid，流程：
+
+1. **列商品**：3.1 分页拉取（或翻到用户选中心仪商品）
+2. **选品**：按 `code`/`pid` 定位行，取 `description`、`price`、`pictureCount`、`mediaType`、`pics.picList`
+3. **下载**：并行 GET picList（无鉴权）
+4. **发布到自己的账号**（yxcapp 契约见 [2026-12-15-yxcapp-product-upload-api.md](./2026-12-15-yxcapp-product-upload-api.md)）：
+   a. 登录态（JSESSIONID Cookie；生态互通，任一域登录即可）
+   b. `POST /personProduct/V4/addProduct.action`：`{description, price, pictureCount:"<实际张数>", mediaType:"0", categoryId:"0", crowdId:"0", feeShopping:"1", state:"1", gVos:[], labels:[], res, serviceId, term, tid, address}` → 拿 `pid` + `code`
+   c. 逐图 `POST https://yxcapp.cn/fileUpload/upload.action`：FormData `{file, name:"N.jpg", pid, authorizedCode:Base64(code), pc_private_product_flag:true}`（**不需要 Cookie**）
+   d. `POST /personProduct/updateStatus.action {id: pid, status:"1"}` 上架
+5. **细节映射**：源 `title+description` → 目标 `description`（一处即可，目标站 title 由 description 生成）；源图片已是 960 压缩档，可直传；`res` 用源行 `res` 字段（如 `756x1270`）
+
+## 7. 待验证 / 风险
+
+- [ ] `type` 字段语义（0=默认排序? 1=标签筛选时的取值，源码仅在 shoparchclick 里见赋 1）
+- [ ] 视频商品行的 `pics` 结构（该店全是图片商品，无样本）
+- [ ] 源站反爬：本轮 50 行/请求未触发限流；批量搬图时建议控制频率
+- [ ] addProduct 全链路（写操作，需用户确认后用测试商品验证）
