@@ -46,27 +46,25 @@ export default function ShopPicker({ shops, currentUid, busy, onSelect, onRemove
       </div>
       {hint && <p className="text-xs text-red-500">{hint}</p>}
       {shops.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {shops.map((s) => (
-            <div key={s.uid} className="inline-flex items-center">
-              <button
-                onClick={() => onSelect(s.uid)}
-                className={`inline-flex items-center gap-1.5 border rounded-full px-3 py-1 text-sm transition-colors ${
-                  s.uid === currentUid
-                    ? 'border-blue-500 bg-blue-50 text-blue-700'
-                    : 'border-gray-200 bg-gray-50 text-gray-700 hover:border-blue-300'
-                }`}
-              >
-                <span>{s.name}</span>
-                <span className="text-xs text-gray-400">{s.transfer_count} 件</span>
-              </button>
-              <button
-                title="移除"
-                onClick={() => onRemove(s.uid)}
-                className="ml-1 text-gray-300 hover:text-red-500 text-sm leading-none"
-              >✕</button>
-            </div>
-          ))}
+        <div className="flex items-center gap-2">
+          <select
+            value={currentUid}
+            onChange={(e) => {
+              if (e.target.value) onSelect(e.target.value)
+            }}
+            className="border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[12rem]"
+          >
+            <option value="">选择历史店铺</option>
+            {shops.map((s) => (
+              <option key={s.uid} value={s.uid}>{s.name}（{s.transfer_count} 件）</option>
+            ))}
+          </select>
+          <button
+            title="移除"
+            onClick={() => currentUid && onRemove(currentUid)}
+            disabled={!currentUid}
+            className="text-gray-300 hover:text-red-500 text-sm leading-none disabled:opacity-30 disabled:hover:text-gray-300"
+          >✕</button>
         </div>
       )}
     </div>

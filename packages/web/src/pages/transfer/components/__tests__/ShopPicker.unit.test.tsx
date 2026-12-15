@@ -29,22 +29,35 @@ function setup(overrides: Partial<Parameters<typeof ShopPicker>[0]> = {}) {
 }
 
 describe('ShopPicker', () => {
-  it('渲染历史店铺卡片，点击选择，显示累计搬运数', () => {
+  it('有历史店铺时显示下拉框，选项带店名与累计搬运数', () => {
+    setup()
+    expect(screen.getByRole('combobox')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '欧美皮具（3 件）' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '奢品工厂（0 件）' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '选择历史店铺' })).toBeInTheDocument()
+  })
+
+  it('下拉选择店铺触发 onSelect，占位项不触发', () => {
     const props = setup()
-    fireEvent.click(screen.getByText('欧美皮具'))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'uid-a' } })
     expect(props.onSelect).toHaveBeenCalledWith('uid-a')
-    expect(screen.getByText('3 件')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '' } })
+    expect(props.onSelect).toHaveBeenCalledTimes(1)
   })
 
-  it('当前店铺高亮', () => {
+  it('当前店铺为下拉选中值', () => {
     setup({ currentUid: 'uid-a' })
-    const chip = screen.getByText('欧美皮具').closest('button')
-    expect(chip?.className).toContain('border-blue-500')
+    expect(screen.getByRole('combobox')).toHaveValue('uid-a')
   })
 
-  it('点 ✕ 移除店铺', () => {
-    const props = setup()
-    fireEvent.click(screen.getAllByTitle('移除')[1])
+  it('未选中店铺时移除按钮禁用', () => {
+    setup()
+    expect(screen.getByTitle('移除')).toBeDisabled()
+  })
+
+  it('移除按钮移除当前选中店铺', () => {
+    const props = setup({ currentUid: 'uid-b' })
+    fireEvent.click(screen.getByTitle('移除'))
     expect(props.onRemove).toHaveBeenCalledWith('uid-b')
   })
 

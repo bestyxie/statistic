@@ -59,19 +59,19 @@ describe('Transfer 页面', () => {
     vi.mocked(api.transferProduct).mockResolvedValue(okResult())
   })
 
-  it('挂载即拉店铺与标签；点店铺卡浏览商品', async () => {
+  it('挂载即拉店铺与标签；下拉选择店铺浏览商品', async () => {
     render(<Transfer />)
     await waitFor(() => expect(api.getTransferShops).toHaveBeenCalled())
     await waitFor(() => expect(api.getTransferLabels).toHaveBeenCalled())
 
-    fireEvent.click(screen.getByText('欧美皮具'))
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
     await waitFor(() => expect(api.getTransferSourceList).toHaveBeenCalledWith('uid-a', 1, ''))
     expect(await screen.findByText('源头工厂直销')).toBeInTheDocument()
   })
 
   it('单件搬运全链路：弹窗确认 → 队列执行 → 成功后刷新列表', async () => {
     render(<Transfer />)
-    fireEvent.click(await screen.findByText('欧美皮具'))
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
     await screen.findByText('源头工厂直销')
 
     fireEvent.click(screen.getByText('搬运'))
@@ -89,14 +89,19 @@ describe('Transfer 页面', () => {
   })
 
   it('移除店铺调删除接口并刷新', async () => {
-    vi.mocked(api.deleteTransferShop).mockResolvedValue({ message: '已删除' })
-    vi.mocked(api.getTransferShops)
-      .mockResolvedValueOnce({ shops: [SHOP] })
-      .mockResolvedValue({ shops: [] })
+    // 删除前返回有店，删除后的刷新返回空（避免 mock 时序与 browse 的刷新竞争）
+    let deleted = false
+    vi.mocked(api.deleteTransferShop).mockImplementation(async () => {
+      deleted = true
+      return { message: '已删除' }
+    })
+    vi.mocked(api.getTransferShops).mockImplementation(async () => (deleted ? { shops: [] } : { shops: [SHOP] }))
     render(<Transfer />)
 
-    fireEvent.click(await screen.findByTitle('移除'))
+    // 先选中店铺（移除按钮作用于当前选中项），再移除
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
+    fireEvent.click(screen.getByTitle('移除'))
     await waitFor(() => expect(api.deleteTransferShop).toHaveBeenCalledWith('uid-a'))
-    await waitFor(() => expect(screen.queryByText('欧美皮具')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
   })
 })
