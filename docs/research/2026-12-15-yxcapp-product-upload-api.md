@@ -102,7 +102,7 @@ POST /personProduct/update.action               // 编辑（已带 id）
 
 ```
 POST https://yxcapp.cn/fileUpload/upload.action
-Content-Type: multipart/form-data       // withCredentials:false —— 不靠 Cookie！
+Content-Type: multipart/form-data       // ⚠️ 实测必须带 JSESSIONID Cookie，不带返回 U1008
 file   = <File>                          // 图片原样；视频重命名为 "1.mp4"...
 name   = <文件名>                         // 图片按序号 "0.jpg","1.jpg"...；视频封面固定 "0.jpg"
 pid    = <addProduct 返回的商品id>
@@ -149,7 +149,7 @@ POST /personProduct/updateStatus.action  { "id": pid, "status": params.state }
 
 1. **会话互通（已实测确认）**：yxcapp.cn 登录得到的 `JSESSIONID` 在 `gz.aliyizhan.com` 同样有效，且与项目 `query-best-selling.ts` 里旧 cookie 解析出**同一账号**（访客数据密文逐字节一致，storeVisitorNum=130）。整个生态（yxcapp / gz.aliyizhan / gxhy1688）共用一套账号会话——**一处登录，处处可用**
 2. **解密**：密文端点返回 `Content-Type: application/wxt`，响应体整包为 base64 密文，用现有 `decryptToObject(cipher, 'wxtdefgabcdawn12')` 解；`application/json` 端点直接 JSON.parse。参考 `postAndDecode` 的「先 parse 后解密」双分支写法
-3. **上传接口不依赖 Cookie**：只验 `pid + authorizedCode(=Base64(code))`，拿到一次 addProduct 响应即可传文件
+3. **上传接口也要 Cookie**（实测修正）：`pid + authorizedCode(=Base64(code))` 之外还验会话，无 Cookie 返回 U1008。authorizedCode 决定"能传给哪个商品"，Cookie 决定"你是谁"
 4. **登录**：若要程序化登录，`loginAuto.action` 密码做 MD5；`marketCode=gz` 与现有体系一致
 5. **上传顺序约束**：必须先 addProduct 拿 pid 再传文件，最后 updateStatus；文件名（"0.jpg" 起）与 pictureCount 需一致
 6. **配额**：`getPersonProductByType` 响应带 `data.info.{day_upload, mouth_upload, upload_count}` 上传配额字段，对接时可顺带展示
@@ -166,9 +166,16 @@ POST /personProduct/updateStatus.action  { "id": pid, "status": params.state }
 - [x] 参数敏感性：缺 `searchType` 或 body 格式不对 → 解密后 `{"msg":"服务器繁忙...","success":false}`
 - [x] 带 uid 复验（uid `79fdffdf...` 由用户提供）：`getUserlabels` 返回真实标签（label_id/label_name/label_url/sort/productCount）；`getPersonProductByType` 返回真实商品。商品行约 70 字段，关键字段：`id`/`pid`、`code`、`title`、`description`、`price`(数字)、`pictureCount`、`state`(1=在架)、`labels`、`gVos`、`pics`、`address`、`mediaType`、**`uploadAuthCode`**（商品级授权码直接可取，无需自己 Base64(code)）、`isSellOut`、`sales`；`data.info.upload_count`=7719
 - [x] **authorizedCode 的三个来源**：① 账号登录响应 `data.authorizedCode`（前端拷进 sessionStorage.userInfo；**扫码登录分支不存**，但响应体里同样有，可在 DevTools Network 的 `cloudAlbumLogin.action` 响应里看到）② 每个商品：`addProduct` 响应 `data.code` 的 Base64，且商品列表行直接带 `uploadAuthCode` 字段 ③ 用于 `/user/V2/authorizeV2.action` `{uid, authorizedCode}` 会话静默续权与 `upload.action` 表单
-- [ ] addProduct 全链路（**写操作会创建真实商品，未实测**；需要时用测试描述/低价商品验证）
-- [ ] updateStatus 的 `state` 取值域（"1" 是否=上架）
-- [ ] 视频首帧封面是否必须（`private_product_video_pic_flag` 省略时的行为）
+- [x] **addProduct 全链路已实测（2026-12-15，用户授权）**，共产建 5 个测试商品、全部用 `deleteArray` 清理：
+  - `addProduct` 响应 `data = {code, pid, productCode}`（code 是 32 位 uuid，productCode 是 10 位数字编码）
+  - **价格语义（重要）**：顶层 `price` 不落库——数字 `1`、字符串 `"888"` 都变 `0`；**真实价格必须放 `gVos[0]`**：`{"specName":"默认规格","specGoodsPrice":888,"specGoodsStorage":99}`，列表行的 `price` 即由它派生（核对过账号现有商品 30/30 全部如此）
+  - **可见性**：未调 `updateStatus` 上架的商品不出现在 `getPersonProductByType` 列表（建完直接查会"未找到"，别误判失败）
+  - `upload.action` 无 Cookie → `U1008`（见 7.3 修正）
+  - `verifyUpload` 响应 `data.list` 含已传文件 + **服务端自动生成的 `small.jpg` 缩略图**；`data.authorize` 回显商品 code
+  - `updateStatus {"id": pid, "status": "1"}` → 商品 `state=1` 上架、列表可见，pics 落到 `product.aliyizhan.com/person/{uid}/{pid}/{N}.jpg`
+  - 删除：`POST /personProduct/deleteArray.action`，body 直接是 id 数组 `["<pid>"]`；另有 `upShelfArray.action` 批量上架
+- [x] updateStatus 的 `status:"1"` = 上架（实测）
+- [ ] 视频首帧封面是否必须（`private_product_video_pic_flag` 省略时的行为；本轮无视频样本）
 
 ## 附：产物文件
 

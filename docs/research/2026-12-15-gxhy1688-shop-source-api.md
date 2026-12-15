@@ -112,11 +112,12 @@ curl -s -X POST 'https://gxhy1688.com/personProduct/getPersonProductByType.actio
 1. **列商品**：3.1 分页拉取（或翻到用户选中心仪商品）
 2. **选品**：按 `code`/`pid` 定位行，取 `description`、`price`、`pictureCount`、`mediaType`、`pics.picList`
 3. **下载**：并行 GET picList（无鉴权）
-4. **发布到自己的账号**（yxcapp 契约见 [2026-12-15-yxcapp-product-upload-api.md](./2026-12-15-yxcapp-product-upload-api.md)）：
-   a. 登录态（JSESSIONID Cookie；生态互通，任一域登录即可）
-   b. `POST /personProduct/V4/addProduct.action`：`{description, price, pictureCount:"<实际张数>", mediaType:"0", categoryId:"0", crowdId:"0", feeShopping:"1", state:"1", gVos:[], labels:[], res, serviceId, term, tid, address}` → 拿 `pid` + `code`
-   c. 逐图 `POST https://yxcapp.cn/fileUpload/upload.action`：FormData `{file, name:"N.jpg", pid, authorizedCode:Base64(code), pc_private_product_flag:true}`（**不需要 Cookie**）
-   d. `POST /personProduct/updateStatus.action {id: pid, status:"1"}` 上架
+4. **发布到自己的账号**（yxcapp 契约见 [2026-12-15-yxcapp-product-upload-api.md](./2026-12-15-yxcapp-product-upload-api.md)，**全链路已实测**）：
+   a. 登录态（JSESSIONID Cookie；生态互通，任一域登录即可；addProduct/updateStatus/delete 都要它）
+   b. `POST /personProduct/V4/addProduct.action`：`{description, pictureCount:"<实际张数>", mediaType:"0", categoryId:"0", crowdId:"0", feeShopping:"1", state:"1", gVos:[{specName:"默认规格", specGoodsPrice:<源price>, specGoodsStorage:99}], labels:[], res, serviceId, term, tid, address}` → 拿 `pid` + `code`。**价格必须放 gVos[0].specGoodsPrice，顶层 price 不落库**
+   c. 逐图 `POST https://yxcapp.cn/fileUpload/upload.action`：FormData `{file, name:"N.jpg", pid, authorizedCode:Base64(code), pc_private_product_flag:true}` + **JSESSIONID Cookie**（实测不带返回 U1008）
+   d. `POST /personProduct/updateStatus.action {id: pid, status:"1"}` 上架——不调这步商品不出现在列表
+   e. 出错清理：`POST /personProduct/deleteArray.action`，body 为 `["<pid>"]`
 5. **细节映射**：源 `title+description` → 目标 `description`（一处即可，目标站 title 由 description 生成）；源图片已是 960 压缩档，可直传；`res` 用源行 `res` 字段（如 `756x1270`）
 
 ## 7. 待验证 / 风险
