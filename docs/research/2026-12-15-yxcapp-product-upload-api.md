@@ -38,6 +38,11 @@ function postResponse(path, data, cb, errCb) {
 // encrypt:true 时整个响应体是 base64 密文，解密后同构
 ```
 
+**密文与明文的判别靠 Content-Type（实测）**：
+
+- `Content-Type: application/wxt;charset=UTF-8` → 整包响应体是 base64 密文，需 AES-128-ECB 解密（key 见下）
+- `Content-Type: application/json` → 明文 JSON
+
 已知业务 code：`U1008` 未登录、`V1001` 菜鸟地址/快递不匹配。
 
 ## 4. 登录（前置条件）
@@ -142,15 +147,21 @@ POST /personProduct/updateStatus.action  { "id": pid, "status": params.state }
 
 ## 7. 对接本项目的要点
 
-1. **会话**：Cookie（JSESSIONID 类）。现有 `query-best-selling.ts` 对 `gz.aliyizhan.com` 已用硬编码 cookie 的先例；yxcapp.cn 的 cookie 需要登录后从浏览器取，有效期未知。上传接口例外——**不依赖 Cookie**，只验 `pid + authorizedCode(=Base64(code))`，理论上拿到一次 addProduct 响应即可传文件
-2. **解密**：若响应 `encrypt:true`，密文即响应体本身（base64），用现有 `decryptToObject(cipher, 'wxtdefgabcdawn12')` 即可
-3. **登录**：若要程序化登录，`loginAuto.action` 密码做 MD5；`marketCode=gz` 与现有体系一致
-4. **上传顺序约束**：必须先 addProduct 拿 pid 再传文件，最后 updateStatus；文件名（"0.jpg" 起）与 pictureCount 需一致
+1. **会话互通（已实测确认）**：yxcapp.cn 登录得到的 `JSESSIONID` 在 `gz.aliyizhan.com` 同样有效，且与项目 `query-best-selling.ts` 里旧 cookie 解析出**同一账号**（访客数据密文逐字节一致，storeVisitorNum=130）。整个生态（yxcapp / gz.aliyizhan / gxhy1688）共用一套账号会话——**一处登录，处处可用**
+2. **解密**：密文端点返回 `Content-Type: application/wxt`，响应体整包为 base64 密文，用现有 `decryptToObject(cipher, 'wxtdefgabcdawn12')` 解；`application/json` 端点直接 JSON.parse。参考 `postAndDecode` 的「先 parse 后解密」双分支写法
+3. **上传接口不依赖 Cookie**：只验 `pid + authorizedCode(=Base64(code))`，拿到一次 addProduct 响应即可传文件
+4. **登录**：若要程序化登录，`loginAuto.action` 密码做 MD5；`marketCode=gz` 与现有体系一致
+5. **上传顺序约束**：必须先 addProduct 拿 pid 再传文件，最后 updateStatus；文件名（"0.jpg" 起）与 pictureCount 需一致
+6. **配额**：`getPersonProductByType` 响应带 `data.info.{day_upload, mouth_upload, upload_count}` 上传配额字段，对接时可顺带展示
 
-## 8. 待验证（需要账号）
+## 8. 实测记录（2026-12-15，用户提供登录态）
 
-- [ ] 登录后实测 addProduct 全链路（含加密响应的真实结构：data 字段名/类型）
-- [ ] yxcapp.cn 与 gz.aliyizhan.com 的会话是否互通（同源 SSO？）——互通则现有 cookie 可直接复用
+- [x] 会话有效性：`getUserlabels` / `getPersonProductByType` 明文返回 success（账号暂无标签、无商品）
+- [x] 互通：yxcapp JSESSIONID 调 `gz.aliyizhan.com/visitor/queryCustomerViewByConditionV2`（JSON body + okhttp UA）成功，与旧 cookie 同数据
+- [x] 密文响应：`getAllTypeAndCrowdAttr`（GET）与访客接口（POST，`application/wxt`）解密成功，信封 `{encrypt, code, msg, data, success}`
+- [x] 方法约束：`queryCustomerViewByConditionV2` 仅 POST、`getAllTypeAndCrowdAttr` 仅 GET（405 实测）
+- [x] `isShowMainType` 裸调返回「服务器繁忙」（缺参，非鉴权问题）
+- [ ] addProduct 全链路（**写操作会创建真实商品，未实测**；需要时用测试描述/低价商品验证）
 - [ ] updateStatus 的 `state` 取值域（"1" 是否=上架）
 - [ ] 视频首帧封面是否必须（`private_product_video_pic_flag` 省略时的行为）
 
