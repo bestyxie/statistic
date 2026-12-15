@@ -1,0 +1,131 @@
+import { useState } from 'react'
+import type { TransferSourceProduct } from '@statistic/shared'
+
+interface SourceProductGridProps {
+  items: TransferSourceProduct[]
+  loading: boolean
+  error: string
+  keyword: string
+  onKeywordChange: (v: string) => void
+  onSearch: () => void
+  page: number
+  hasMore: boolean
+  onPrev: () => void
+  onNext: () => void
+  onTransfer: (item: TransferSourceProduct) => void
+  onBatchTransfer: (items: TransferSourceProduct[]) => void
+}
+
+/** 源店铺商品网格：搜索、翻页、多选、单件/批量搬运入口 */
+export default function SourceProductGrid({
+  items, loading, error, keyword, onKeywordChange, onSearch,
+  page, hasMore, onPrev, onNext, onTransfer, onBatchTransfer,
+}: SourceProductGridProps) {
+  // 勾选按 code 记账；展示与提交都以「当前 items ∩ selected」为准，
+  // 翻页/换店后残留的 code 不可见也无副作用，无需清理
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+
+  const toggle = (code: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(code)) next.delete(code)
+      else next.add(code)
+      return next
+    })
+  }
+
+  const selectedItems = items.filter((i) => selected.has(i.code))
+
+  return (
+    <div className="bg-white rounded-lg border border-gray-200 p-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1 flex-1 max-w-xs">
+          <input
+            type="text"
+            value={keyword}
+            onChange={(e) => onKeywordChange(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && onSearch()}
+            placeholder="搜索商品描述..."
+            className="border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 flex-1"
+          />
+          <button onClick={onSearch} className="px-3 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 shrink-0">搜索</button>
+        </div>
+        <div className="flex items-center gap-1">
+          <span className="text-xs text-gray-500 mr-1">第 {page} 页</span>
+          <button
+            onClick={onPrev}
+            disabled={page <= 1}
+            className="px-3 py-1 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+          >上一页</button>
+          <button
+            onClick={onNext}
+            disabled={!hasMore}
+            className="px-3 py-1 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+          >下一页</button>
+        </div>
+      </div>
+
+      {loading ? (
+        <p className="text-center py-12 text-gray-400">加载中...</p>
+      ) : error ? (
+        <p className="text-center py-12 text-red-500">{error}</p>
+      ) : items.length === 0 ? (
+        <p className="text-center py-12 text-gray-400">该店铺暂无商品</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            {items.map((p) => (
+              <div key={p.code} className={`border rounded-lg p-2 flex flex-col gap-2 ${p.is_video ? 'opacity-60' : 'border-gray-200'}`}>
+                <div className="relative">
+                  {p.pics.length > 0 ? (
+                    <img src={p.pics[0]} alt={p.description} className="w-full aspect-square object-cover rounded bg-gray-100" />
+                  ) : (
+                    <div className="w-full aspect-square rounded bg-gray-100 flex items-center justify-center text-gray-300 text-xs">无图</div>
+                  )}
+                  {p.transferred && (
+                    <span className="absolute top-1 left-1 bg-green-600 text-white text-xs px-1.5 py-0.5 rounded">已搬运</span>
+                  )}
+                  {p.is_video && (
+                    <span className="absolute top-1 right-1 bg-gray-700 text-white text-xs px-1.5 py-0.5 rounded">视频</span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-600 line-clamp-2 min-h-[2rem]">{p.description || '-'}</p>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium text-gray-800">{p.price === null ? '—' : `¥${p.price}`}</span>
+                  <span className="text-xs text-gray-400">{p.picture_count} 张</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <label className="inline-flex items-center gap-1 text-xs text-gray-500">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(p.code)}
+                      disabled={p.is_video}
+                      onChange={() => toggle(p.code)}
+                      className="rounded border-gray-300"
+                    />
+                    选择
+                  </label>
+                  <button
+                    onClick={() => onTransfer(p)}
+                    disabled={p.is_video}
+                    className="text-blue-600 hover:text-blue-800 text-sm disabled:text-gray-300 disabled:cursor-not-allowed"
+                  >搬运</button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {selectedItems.length > 0 && (
+            <div className="flex items-center justify-between border-t border-gray-100 pt-3">
+              <span className="text-sm text-gray-500">已选 {selectedItems.length} 件</span>
+              <button
+                onClick={() => onBatchTransfer(selectedItems)}
+                className="px-4 py-1.5 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700"
+              >批量搬运</button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

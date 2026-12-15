@@ -18,6 +18,7 @@ import DesktopProducts from './pages/Products'
 import DesktopLabelTrend from './pages/label-trend/DesktopLabelTrend'
 import DailyProducts from './pages/daily-products'
 import Album from './pages/album'
+import Transfer from './pages/transfer'
 
 // Mobile pages
 import MobileDashboard from './pages/dashboard/MobileDashboard'
@@ -94,6 +95,7 @@ function AppContent() {
         <Route path="/products" element={<ResponsivePage desktop={<DesktopProducts />} mobile={<MobileProducts />} />} />
         <Route path="/daily-products" element={<DailyProducts />} />
         <Route path="/album" element={<Album />} />
+        <Route path="/transfer" element={<Transfer />} />
         <Route path="/label-trend" element={<ResponsivePage desktop={<DesktopLabelTrend />} mobile={<MobileLabelTrend />} />} />
         <Route path="/product-ranking" element={<ResponsivePage desktop={<DesktopRanking />} mobile={<MobileRanking />} />} />
         <Route path="/visitors" element={<ResponsivePage desktop={<DesktopVisitors />} mobile={<MobileVisitors />} />} />

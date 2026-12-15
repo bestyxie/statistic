@@ -1,5 +1,5 @@
 import CryptoJS from 'crypto-js'
-import type { Shop, Product, ProductNote, DashboardData, ExternalProduct, ExternalData, Visitor, ProductLabel, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem, PriceCompareResult, DailyProductsResult } from '@statistic/shared'
+import type { Shop, Product, ProductNote, DashboardData, ExternalProduct, ExternalData, Visitor, ProductLabel, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem, PriceCompareResult, DailyProductsResult, SourceShop, TransferSourceProduct, TransferLabel, TransferResult } from '@statistic/shared'
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api'
 const ENCRYPT_KEY = 'wxtdefgabcdawn12'
@@ -64,7 +64,8 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
 
   const data = await res.json()
   if (!res.ok) {
-    throw new Error(data.error || '请求失败')
+    // 挂上 HTTP 状态码，调用方据此分支（如 409 已搬运 → 提示强制重搬）
+    throw Object.assign(new Error(data.error || '请求失败'), { status: res.status })
   }
   return data as T
 }
@@ -319,4 +320,19 @@ export const api = {
     ),
   priceCompare: (productId: string) =>
     request<PriceCompareResult>(`/products/${productId}/price-compare`, { method: 'POST' }),
+
+  // Transfer（搬图）
+  getTransferShops: () =>
+    request<{ shops: SourceShop[] }>('/transfer/shops'),
+  deleteTransferShop: (uid: string) =>
+    request<{ message: string }>(`/transfer/shops/${uid}`, { method: 'DELETE' }),
+  getTransferSourceList: (uid: string, page?: number, keyword?: string) => {
+    const q = new URLSearchParams({ uid, page: String(page || 1) })
+    if (keyword) q.set('keyword', keyword)
+    return request<{ shop: { uid: string; name: string; icon_url: string }; items: TransferSourceProduct[]; has_more: boolean }>(`/transfer/source/list?${q.toString()}`)
+  },
+  getTransferLabels: () =>
+    request<{ labels: TransferLabel[] }>('/transfer/labels'),
+  transferProduct: (data: { source_uid: string; source_code: string; price: number; labels: string[]; description?: string; force?: boolean }) =>
+    request<TransferResult>('/transfer', { method: 'POST', body: JSON.stringify(data) }),
 }

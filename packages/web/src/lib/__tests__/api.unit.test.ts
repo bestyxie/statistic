@@ -34,3 +34,15 @@ describe('request 滑动续期', () => {
     expect(localStorage.getItem('token')).toBe('old-token')
   })
 })
+
+describe('request 错误响应携带状态码', () => {
+  it('非 2xx 抛错时 error.status 为 HTTP 状态码（调用方据此区分 409 已搬运）', async () => {
+    vi.stubGlobal('fetch', FETCH)
+    FETCH.mockResolvedValue(new Response(JSON.stringify({ error: '该商品已搬运过' }), { status: 409 }))
+
+    const err = await request('/transfer').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toBe('该商品已搬运过')
+    expect((err as { status?: number }).status).toBe(409)
+  })
+})
