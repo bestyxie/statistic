@@ -59,6 +59,17 @@ body = AES加密的: { "userName": "<店铺uid>" }    // 注意字段名叫 user
 - `data.user`：店主资料（nickName、wxNumber、iconUrl…）。安全上验证过：`authorizedCode`/`sessionId`/`password` 均为 null，无泄露
 - `data.userLabel`：标签筛选列表 `{label_id, label_name, label_url, sort, productCount}`——`productCount` 服务端全填 0，不可信
 
+### 3.2.1 商品详情（单件）
+
+```
+GET https://gxhy1688.com/personProduct/productPrivateDetailsV2.action?pid=<数字code>
+```
+
+- 注意：query 参数名叫 `pid` 但**传的是 10 位数字 code**（详情页 URL `detailIndex?marketCode=gz&code=...` 里的 code），不是 uuid
+- 响应 application/wxt 密文；解密后 `data.product` 字段与列表行同构（description/price/pictureCount/pics）
+- `data` 还带店铺维度信息（archies/storeAppraise 等）
+- 适用：只有商品链接没有店铺 uid 列表时按件取数；列表行本身已含全部搬图所需字段，多数情况无需此接口
+
 ### 3.3 图片直链
 
 ```
