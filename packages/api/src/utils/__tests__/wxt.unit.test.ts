@@ -62,6 +62,25 @@ describe('wxt 加密请求封装', () => {
       .rejects.toThrow('上游接口返回错误')
   })
 
+  it('请求带 User-Agent（gxhy1688 对无 UA 请求返回 500 明文错误，线上踩过）', async () => {
+    fetchMock.mockResolvedValue(wxtResponse({ success: true, data: null }))
+
+    await postWxt('https://gxhy1688.com/test.action', {})
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect((init.headers as Record<string, string>)['User-Agent']).toBeTruthy()
+  })
+
+  it('application/wxt 响应解密失败时，错误信息带 HTTP 状态与响应片段', async () => {
+    // 实测场景：上游 500 时仍盖 application/wxt 头但返回明文错误 JSON
+    const resp = new Response(
+      '{"timestamp":"Dec 15, 2026","status":500,"error":"Internal Server Error","path":"/myStore/myStoreInfoV2.action"}',
+      { status: 500, headers: { 'Content-Type': 'application/wxt;charset=UTF-8' } },
+    )
+
+    await expect(decodeWxtResponse(resp)).rejects.toThrow(/HTTP 500.*Internal Server Error/)
+  })
+
   it('decodeWxtResponse 可独立解密已拿到的密文响应', async () => {
     const cipher = encrypt({ success: true, data: 1 }, KEY)
     const resp = new Response(cipher, {

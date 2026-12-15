@@ -47,7 +47,7 @@ body = AES加密的:
 - 响应解密后 `data` **直接是数组**（无分页信封、无 total）
 - 分页：`pageIndex` 从 0 递增，返回行数 < pageSize 即到底（实测 page0/page1 商品不同）
 - 标签过滤（源码 `shoparchclick`）：`labels: ["<label_id>"], type: 1`。**传 label_id 而非标签名**（2026-12-15 实测纠偏：自己店铺传 `["3395367"]`+type:1 命中 41 件、与该标签实际商品数一致；传标签名返回 0）。label_id 来自 `myStoreInfoV2` 的 `userLabel` 列表
-- 无需 Cookie、无需特殊 UA（curl 默认 UA 即可）
+- 无需 Cookie；**必须带 User-Agent**（2026-12-15 线上纠偏：早前「curl 默认 UA 即可」的结论只对了一半——Cloudflare Worker 出站 fetch 默认**不带 UA**，gxhy1688 服务端对无 UA 请求直接 500，且响应头仍盖 `application/wxt`、正文却是明文错误 JSON，解密侧只能看到「Malformed UTF-8 data」。服务端代理必须显式带浏览器 UA，见 `wxt.ts` 的 `WXT_USER_AGENT`）
 
 ### 3.2 店铺信息
 

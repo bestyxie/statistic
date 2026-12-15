@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { decodeWxtResponse, postWxt, WXT_KEY } from '../utils/wxt'
+import { decodeWxtResponse, postWxt, WXT_KEY, WXT_USER_AGENT } from '../utils/wxt'
 import { encrypt } from '../utils/crypto'
 import { TRANSFER_DEFAULT_SERVICE_ID, TRANSFER_DEFAULT_TERM, TRANSFER_SERVICE_OPTIONS, TRANSFER_TERM_OPTIONS } from '../../../shared/src/index'
 import type { SourceShop, TransferRecord, TransferSourceProduct } from '../../../shared/src/index'
@@ -84,9 +84,9 @@ function toRecord(row: TransferRecordRow): TransferRecord {
   return { ...row, labels: JSON.parse(row.labels || '[]') }
 }
 
-/** 拉源商品详情（GET + wxt 密文响应） */
+/** 拉源商品详情（GET + wxt 密文响应；带 UA，无 UA 会被 gxhy1688 打 500） */
 async function fetchSourceDetail(code: string): Promise<VendorProductRow> {
-  const resp = await fetch(GXHY_DETAIL_API + code)
+  const resp = await fetch(GXHY_DETAIL_API + code, { headers: { 'User-Agent': WXT_USER_AGENT } })
   const envelope = await decodeWxtResponse<{ product: VendorProductRow }>(resp)
   if (!envelope.success || !envelope.data?.product) {
     throw new Error(envelope.msg || '源商品不存在')
@@ -138,7 +138,7 @@ transfer.get('/source/list', async (c) => {
     // 店铺信息（手动解密以区分「店铺不存在」与网络错误）
     const storeResp = await fetch(GXHY_STORE_API, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/wxt;charset=UTF-8' },
+      headers: { 'Content-Type': 'application/wxt;charset=UTF-8', 'User-Agent': WXT_USER_AGENT },
       body: encrypt({ userName: uid }, WXT_KEY),
     })
     const storeEnv = await decodeWxtResponse<{ user: { nickName?: string; iconUrl?: string }; userLabel?: { label_id: string; label_name: string; label_url?: string; sort?: number }[] }>(storeResp)

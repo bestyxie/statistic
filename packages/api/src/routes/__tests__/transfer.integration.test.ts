@@ -165,6 +165,11 @@ describe('GET /transfer/source/list', () => {
     expect(decryptToObject(listCall[1].body as string, KEY)).toEqual({
       keyWord: '', pageIndex: 0, pageSize: 30, uid: SRC_UID, labels: [], type: 0, returnCount: 1,
     })
+
+    // vendor 请求都带 User-Agent（无 UA 会被 gxhy1688 打 500，线上踩过）
+    const storeCall = fetchMock.mock.calls.find((c) => c[0] === GXHY_STORE) as [string, RequestInit]
+    expect((storeCall[1].headers as Record<string, string>)['User-Agent']).toBeTruthy()
+    expect((listCall[1].headers as Record<string, string>)['User-Agent']).toBeTruthy()
   })
 
   it('keyword 透传，返回满页 has_more 为 true', async () => {
@@ -240,6 +245,10 @@ describe('GET /transfer/source/detail', () => {
       pics: ['http://img/0.jpg', 'http://img/1.jpg'],
       source_uid: SRC_UID, transferred: false,
     })
+
+    // 详情 GET 也带 User-Agent（无 UA 会被 gxhy1688 打 500）
+    const detailCall = fetchMock.mock.calls.find((c) => c[0] === GXHY_DETAIL + '1259736886') as [string, RequestInit]
+    expect((detailCall[1]?.headers as Record<string, string> | undefined)?.['User-Agent']).toBeTruthy()
   })
 
   it('详情失败返回 502', async () => {

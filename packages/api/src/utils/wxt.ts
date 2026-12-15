@@ -3,6 +3,12 @@ import { decryptToObject, encrypt } from './crypto'
 /** gxhy1688 / yxcapp 生态共用的响应加密 key（AES-128-ECB） */
 export const WXT_KEY = 'wxtdefgabcdawn12'
 
+/**
+ * gxhy1688 服务端对无 User-Agent 的请求直接 500（Content-Type 仍盖 application/wxt，
+ * 正文却是明文错误 JSON，解密侧只能抛 Malformed UTF-8 data），所有请求必须带 UA。
+ */
+export const WXT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
 /** vendor 生态统一响应信封 */
 export interface WxtEnvelope<T = unknown> {
   success: boolean
@@ -18,7 +24,7 @@ export interface WxtEnvelope<T = unknown> {
 export async function postWxt<T = unknown>(url: string, params: unknown): Promise<WxtEnvelope<T>> {
   const resp = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/wxt;charset=UTF-8' },
+    headers: { 'Content-Type': 'application/wxt;charset=UTF-8', 'User-Agent': WXT_USER_AGENT },
     body: encrypt(params, WXT_KEY),
   })
   const envelope = await decodeWxtResponse<T>(resp)
@@ -32,8 +38,17 @@ export async function postWxt<T = unknown>(url: string, params: unknown): Promis
 export async function decodeWxtResponse<T = unknown>(resp: Response): Promise<WxtEnvelope<T>> {
   const text = await resp.text()
   const contentType = resp.headers.get('content-type') || ''
-  const parsed = contentType.includes('application/wxt')
-    ? decryptToObject(text, WXT_KEY)
-    : JSON.parse(text)
+  let parsed: Record<string, unknown>
+  if (contentType.includes('application/wxt')) {
+    try {
+      parsed = decryptToObject(text, WXT_KEY)
+    } catch {
+      // 上游出错时可能仍盖 application/wxt 头但返回明文（如无 UA 被打 500），
+      // 报出可定位的错误，而不是透出 crypto-js 的「Malformed UTF-8 data」
+      throw new Error(`上游响应无法解密(HTTP ${resp.status})：${text.slice(0, 120)}`)
+    }
+  } else {
+    parsed = JSON.parse(text)
+  }
   return parsed as unknown as WxtEnvelope<T>
 }
