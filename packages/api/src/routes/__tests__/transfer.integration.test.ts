@@ -424,14 +424,12 @@ describe('POST /transfer', () => {
   })
 
   it('传图中途失败：清理半成品，记录 failed_cleaned，返回 502', async () => {
-    let uploadCount = 0
     fetchMock.mockImplementation(async (url: string) => {
       if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow() } })
       if (url === YXCAPP_ADD) return jsonResp({ success: true, data: { pid: 'new-pid', code: 'new-code-uuid', productCode: '1265' } })
       if (url === 'http://img/0.jpg') return new Response('fake')
       if (url === 'http://img/1.jpg') throw new Error('image fetch failed')
       if (url === YXCAPP_UPLOAD) {
-        uploadCount++
         return jsonResp({ success: true, data: null })
       }
       if (url === YXCAPP_DELETE) return jsonResp({ success: true, data: null })
