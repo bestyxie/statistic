@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Product, PriceCompareResult } from '@statistic/shared'
 
 vi.mock('../../lib/api', () => ({
-  api: { priceCompare: vi.fn() },
+  api: { priceCompare: vi.fn(), updateProductPrice: vi.fn() },
 }))
 
 const { api } = await import('../../lib/api')
@@ -88,6 +88,55 @@ describe('PriceCompareDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
     expect(api.priceCompare).toHaveBeenCalledTimes(2)
+  })
+
+  it('改价：弹窗预填当前价，确定后调接口并即时更新本店价格', async () => {
+    vi.mocked(api.updateProductPrice).mockResolvedValue({ price: 128 })
+    render(<PriceCompareDrawer product={product} onClose={() => {}} />)
+    await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '改价' }))
+    expect(screen.getByLabelText('新价格')).toHaveValue(160)
+
+    fireEvent.change(screen.getByLabelText('新价格'), { target: { value: '128' } })
+    fireEvent.click(screen.getByRole('button', { name: '确 定' }))
+
+    await waitFor(() => expect(api.updateProductPrice).toHaveBeenCalledWith('p-1', 128))
+    // 弹窗关闭、本店价格显示新价
+    await waitFor(() => expect(screen.queryByLabelText('新价格')).toBeNull())
+    expect(screen.getAllByText('¥128').length).toBeGreaterThan(0)
+  })
+
+  it('改价失败：弹窗内展示源站错误且不关闭', async () => {
+    vi.mocked(api.updateProductPrice).mockRejectedValue(new Error('服务器繁忙，请稍后再试！'))
+    render(<PriceCompareDrawer product={product} onClose={() => {}} />)
+    await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '改价' }))
+    fireEvent.change(screen.getByLabelText('新价格'), { target: { value: '99' } })
+    fireEvent.click(screen.getByRole('button', { name: '确 定' }))
+
+    await waitFor(() => expect(screen.getByText('服务器繁忙，请稍后再试！')).toBeInTheDocument())
+    expect(screen.getByLabelText('新价格')).toBeInTheDocument()
+    expect(api.updateProductPrice).toHaveBeenCalledWith('p-1', 99)
+  })
+
+  it('价格为空或非正数时确定按钮禁用，取消直接关闭', async () => {
+    render(<PriceCompareDrawer product={product} onClose={() => {}} />)
+    await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '改价' }))
+    const confirm = screen.getByRole('button', { name: '确 定' })
+
+    // 清空 → 禁用；0 → 禁用
+    fireEvent.change(screen.getByLabelText('新价格'), { target: { value: '' } })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('新价格'), { target: { value: '0' } })
+    expect(confirm).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '取 消' }))
+    expect(screen.queryByLabelText('新价格')).toBeNull()
+    expect(api.updateProductPrice).not.toHaveBeenCalled()
   })
 
   it('product 为空时不请求、不渲染面板内容', () => {

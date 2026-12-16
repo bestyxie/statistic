@@ -448,4 +448,67 @@ products.post('/:id/price-compare', async (c) => {
   return c.json(result)
 })
 
+// --- 改价（比价后直接改源站价格）---
+// 契约见 docs/research/2026-12-16-yxcapp-product-edit-api.md：
+// updateByAlbum 最小 payload 即可改价（描述/图片/上架状态保留）；
+// 多规格商品整组回传、每条规格只改 specGoodsPrice（与网站编辑页行为一致）
+const YXC_PRODUCT_API = 'https://yxcapp.cn/personProduct/getPersonProduct.action?marketCode=gz'
+const YXC_UPDATE_PRICE_API = 'https://yxcapp.cn/personProduct/updateByAlbum.action?marketCode=gz'
+
+/** 改价链路两跳共用的明文 JSON 信封（仅声明用到的字段） */
+interface YxcPriceEnvelope {
+  success: boolean
+  msg?: string | null
+  data?: { id: string; gVos?: Record<string, unknown>[] | null } | null
+}
+
+products.post('/:id/price', async (c) => {
+  const db = c.env.DB
+  const body = await c.req.json<{ price?: unknown }>().catch(() => ({}) )
+  const price = body.price
+
+  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
+    return c.json({ error: '价格必须是正数' }, 400)
+  }
+
+  const product = await db.prepare('SELECT sku FROM products WHERE id = ?')
+    .bind(c.req.param('id')).first<{ sku: string }>()
+  if (!product) return c.json({ error: '商品不存在' }, 404)
+  if (!product.sku) return c.json({ error: '该商品没有源站编码，无法改价' }, 400)
+
+  try {
+    // 第一跳：按 sku 点查源站商品，拿 pid 与原规格（多规格保形）
+    const detailResp = await fetch(YXC_PRODUCT_API, {
+      method: 'POST',
+      headers: DAILY_PRODUCTS_HEADERS,
+      body: JSON.stringify({ code: product.sku }),
+    })
+    const detail = await detailResp.json<YxcPriceEnvelope>()
+    if (!detail.success || !detail.data) {
+      return c.json({ error: detail.msg || '源站商品查询失败' }, 502)
+    }
+
+    // 第二跳：整组回传，每条规格只改价；无规格时用默认规格兜底
+    const gVos = detail.data.gVos?.length
+      ? detail.data.gVos.map((spec) => ({ ...spec, specGoodsPrice: price }))
+      : [{ specName: '默认规格', specGoodsPrice: price, specGoodsStorage: 99 }]
+    const updateResp = await fetch(YXC_UPDATE_PRICE_API, {
+      method: 'POST',
+      headers: DAILY_PRODUCTS_HEADERS,
+      body: JSON.stringify({ id: detail.data.id, code: product.sku, price, gVos }),
+    })
+    const update = await updateResp.json<YxcPriceEnvelope>()
+    if (!update.success) {
+      return c.json({ error: update.msg || '源站改价失败' }, 502)
+    }
+  } catch {
+    return c.json({ error: '源站接口请求失败' }, 502)
+  }
+
+  // 源站已生效，本地镜像同步
+  await db.prepare("UPDATE products SET price = ?, updated_at = datetime('now') WHERE id = ?")
+    .bind(String(price), c.req.param('id')).run()
+  return c.json({ price })
+})
+
 export default products

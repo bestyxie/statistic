@@ -35,12 +35,20 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
   // 重试计数：变更即重新请求
   const [retryCount, setRetryCount] = useState(0)
 
+  // 改价弹窗（嵌套在抽屉内）：本地记录改成功的价，抽屉里即时生效
+  const [editing, setEditing] = useState(false)
+  const [editPrice, setEditPrice] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [localPrice, setLocalPrice] = useState<number | null>(null)
+
   useEffect(() => {
     if (!product) return
     const run = async () => {
       setLoading(true)
       setError('')
       setResult(null)
+      setLocalPrice(null)
       try {
         setResult(await api.priceCompare(product.id))
       } catch (err: unknown) {
@@ -53,11 +61,36 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
   }, [product, retryCount])
 
   const items = result?.items ?? []
-  const myPrice = result?.myPrice ?? null
+  const myPrice = localPrice ?? result?.myPrice ?? null
   // 列表按接口原顺序展示，最低价从全部有价项中取
   const priced = items.filter((i): i is PricedItem => i.price !== null)
   const minPrice = priced.length > 0 ? Math.min(...priced.map((i) => i.price)) : null
   const cheaperCount = myPrice !== null ? priced.filter((i) => i.price < myPrice).length : 0
+
+  // 改价提交：成功后关弹窗、本店价格即时切到新价；失败留在弹窗内展示源站错误
+  const newPrice = Number(editPrice)
+  const validPrice = editPrice !== '' && Number.isFinite(newPrice) && newPrice > 0
+
+  const openEdit = () => {
+    setEditPrice(myPrice !== null ? String(myPrice) : '')
+    setEditError('')
+    setEditing(true)
+  }
+
+  const submitPrice = async () => {
+    if (!product || !validPrice) return
+    setSaving(true)
+    setEditError('')
+    try {
+      await api.updateProductPrice(product.id, newPrice)
+      setLocalPrice(newPrice)
+      setEditing(false)
+    } catch (err: unknown) {
+      setEditError(err instanceof Error ? err.message : '改价失败')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <Modal open={!!product} onClose={onClose} variant="drawer">
@@ -78,6 +111,7 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
             <p className="text-sm text-gray-800 truncate">{product?.description || '-'}</p>
             <p className="text-sm text-gray-500 mt-1">
               本店价格 <span className="font-medium text-gray-700">{myPrice !== null ? `¥${myPrice}` : '—'}</span>
+              <button onClick={openEdit} className="ml-2 text-xs text-blue-600 hover:text-blue-700 hover:underline">改价</button>
             </p>
           </div>
         </div>
@@ -140,6 +174,37 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
           </>
         )}
       </div>
+
+      {/* 改价弹窗：嵌套在抽屉之上，Esc/遮罩只作用于顶层 */}
+      {editing && (
+        <Modal open onClose={() => setEditing(false)} size="sm" disableClose>
+          <div className="p-5">
+            <h3 className="text-base font-bold text-gray-800 mb-4">修改价格</h3>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-gray-400">¥</span>
+              <input
+                aria-label="新价格"
+                type="number"
+                autoFocus
+                value={editPrice}
+                onChange={(e) => setEditPrice(e.target.value)}
+                disabled={saving}
+                className="w-32 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <span className="text-xs text-gray-400">当前 {myPrice !== null ? `¥${myPrice}` : '—'}</span>
+            </div>
+            {editError && <p className="text-xs text-red-500 mt-2">{editError}</p>}
+            <div className="flex justify-end gap-2 mt-5">
+              <button onClick={() => setEditing(false)} disabled={saving}
+                className="px-4 py-2 border border-gray-300 rounded-md text-sm text-gray-600 hover:bg-gray-50">取 消</button>
+              <button onClick={submitPrice} disabled={!validPrice || saving}
+                className="px-4 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed">
+                {saving ? '改价中...' : '确 定'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </Modal>
   )
 }

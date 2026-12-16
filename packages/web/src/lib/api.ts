@@ -320,6 +320,8 @@ export const api = {
     ),
   priceCompare: (productId: string) =>
     request<PriceCompareResult>(`/products/${productId}/price-compare`, { method: 'POST' }),
+  updateProductPrice: (productId: string, price: number) =>
+    request<{ price: number }>(`/products/${productId}/price`, { method: 'POST', body: JSON.stringify({ price }) }),
 
   // Transfer（搬图）
   getTransferShops: () =>
