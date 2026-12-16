@@ -61,8 +61,13 @@ postResponse("/personProduct/updateByAlbum.action", s, ...)
 
 ## 6. 限流记录（重要教训）
 
-- 40 分钟内建 5 个测试商品 + 多次列表查询（pageSize 20~30）后触发**账号级软限流**：列表类端点（`getPersonProductByType`、`getPersonProductByLabelAndKeyword`）全部返回明文 `{"msg":"服务器繁忙，请稍后再试！\nTraceID：...","success":false}`，单件读与写操作不受影响
-- 恢复时间未测得（>10 分钟仍被限）；批量改价功能上线时必须控制频率（串行 + 间隔），并把「服务器繁忙」识别为可重试错误
+- 触发：40 分钟内建 5 个测试商品 + 多次列表查询（pageSize 20~30、含 keyWord 搜索）后，**列表/聚合查询类端点**开始返回明文 `{"msg":"服务器繁忙，请稍后再试！\nTraceID：...","success":false}`
+- **范围性限流，不是 ban**（2026-12-16 分层验证）：
+  - 被限：`getPersonProductByType`、`getPersonProductByLabelAndKeyword`（列表）、`myStoreV2`（店铺聚合）
+  - 正常：`getPersonProduct {code}`（单件点查，同 IP 同 Cookie 读到真实商品全量数据）、`getUserlabelsWithProduct`（57 标签）、全部写操作（addProduct/updateByAlbum/upload/updateStatus/deleteArray）
+  - 即：IP、会话、账号都没被封，只是重查询被熔断
+- 持续 1 小时以上未自动解除（解除时长未测得）；**影响面**：每日导入功能（走 `getPersonProductByLabelAndKeyword`）在限流窗口内会失败，CI 定时任务若撞上会挂
+- 教训：批量操作必须串行 + 间隔；「服务器繁忙」识别为可重试错误（带 TraceID 可透传）；**优先用单件点查接口**做校验（改价功能的验证已按此设计）
 
 ## 附：产物文件
 
