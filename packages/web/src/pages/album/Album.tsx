@@ -6,6 +6,7 @@ import SearchableSelect from '../../components/SearchableSelect'
 import HoverPopup from '../../components/HoverPopup'
 import ProductDetailDrawer from '../../components/ProductDetailDrawer'
 import PriceCompareDrawer, { type PriceCompareTarget } from '../../components/PriceCompareDrawer'
+import PriceEditModal, { type PriceEditTarget } from '../../components/PriceEditModal'
 import { useMessage } from '../../components/ui/useMessage'
 import AlbumViewer from './components/AlbumViewer'
 
@@ -57,6 +58,8 @@ export default function Album() {
   const [statId, setStatId] = useState<string | null>(null)
   const [compareTarget, setCompareTarget] = useState<PriceCompareTarget | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
+  const [priceOverrides, setPriceOverrides] = useState<Record<string, number | undefined>>({})
+  const [editTarget, setEditTarget] = useState<{ rowId: string; target: PriceEditTarget } | null>(null)
 
   const handleRefresh = async (product: DailyProduct) => {
     if (!product.product_id) return
@@ -142,6 +145,7 @@ export default function Album() {
                   {items.map((p) => {
                     const cover = coverOf(p)
                     const count = imageCountOf(p)
+                    const price = priceOverrides[p.id] ?? p.price
                     return (
                       <tr key={p.id} className="border-b border-gray-100 hover:bg-gray-50">
                         <td className="py-3 px-5">
@@ -170,12 +174,16 @@ export default function Album() {
                             <span className="font-medium text-gray-800">-</span>
                           )}
                         </td>
-                        <td className="py-3 px-5 text-right text-gray-600">{p.price === null ? '-' : `¥${p.price}`}</td>
+                        <td className="py-3 px-5 text-right text-gray-600">{price === null ? '-' : `¥${price}`}</td>
                         <td className="py-3 px-5 text-right text-gray-500 whitespace-nowrap">{formatDate(p.createdTime)}</td>
                         <td className="py-3 px-5 text-right whitespace-nowrap">
                           {p.product_id ? (
                             <>
                               <button onClick={() => setStatId(p.product_id)} className="text-green-600 hover:text-green-800 mr-3">统计</button>
+                              <button
+                                onClick={() => setEditTarget({ rowId: p.id, target: { productId: p.product_id, currentPrice: price } })}
+                                className="text-blue-600 hover:text-blue-800 mr-3"
+                              >改价</button>
                               <button onClick={() => setCompareTarget(toCompareTarget(p))} className="text-cyan-600 hover:text-cyan-800 mr-3">比价</button>
                               <button
                                 onClick={() => handleRefresh(p)}
@@ -217,6 +225,16 @@ export default function Album() {
       {viewing && <AlbumViewer product={viewing} onClose={() => setViewing(null)} />}
       <ProductDetailDrawer productId={statId} onClose={() => setStatId(null)} />
       <PriceCompareDrawer product={compareTarget} onClose={() => setCompareTarget(null)} />
+      {editTarget && (
+        <PriceEditModal
+          target={editTarget.target}
+          onClose={() => setEditTarget(null)}
+          onUpdated={(newPrice) => {
+            const rowId = editTarget.rowId
+            setPriceOverrides((prev) => ({ ...prev, [rowId]: newPrice }))
+          }}
+        />
+      )}
     </div>
   )
 }

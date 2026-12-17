@@ -53,6 +53,8 @@
 
 `sortList` 单条商品关键字段：`id` / `title` / `description` / `price` / `address`（档口）/ `createdTime`（毫秒时间戳）/ `pictureCount` / `pics.picList[]`（商品图 URL 数组，托管在 `product.aliyizhan.com`，可直接外链）/ `sales` / `freeShip` 等（完整字段约 90 个，见 /tmp/response_v2.json 样例）。
 
+**行唯一键（2026-12-17 实测 97 行样本）**：`id`（32 位 uuid）97/97 唯一；`code`（10 位数字编码）97/97 唯一；`pid` 与 `id` 同值但**同页出现重复**（97 行仅 96 唯一）——做列表 key 用 `id`（缺失退 `code`），勿用 `pid` 或业务字段组合。
+
 翻页行为：`index` 递增返回不同结果（相邻页有少量重叠，图搜排序非严格分页）；超出可用页数时返回 `{"region":null,"sortList":null,"requestId":null}`，前端用 `||[]` 兜底。实测本图可用约 5-6 页。
 
 ### 相关但已下线/无关的接口（分析过程中排除）

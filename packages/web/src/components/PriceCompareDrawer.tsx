@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import Modal from './ui/Modal'
 import HoverPopup from './HoverPopup'
+import PriceEditModal, { type PriceEditTarget } from './PriceEditModal'
 import { useImagePreview } from './mobile/MobileImagePreview'
 import type { PriceCompareItem, PriceCompareResult } from '@statistic/shared'
 
@@ -36,10 +37,7 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
   const [retryCount, setRetryCount] = useState(0)
 
   // 改价弹窗（嵌套在抽屉内）：本地记录改成功的价，抽屉里即时生效
-  const [editing, setEditing] = useState(false)
-  const [editPrice, setEditPrice] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [editError, setEditError] = useState('')
+  const [editTarget, setEditTarget] = useState<PriceEditTarget | null>(null)
   const [localPrice, setLocalPrice] = useState<number | null>(null)
 
   useEffect(() => {
@@ -67,31 +65,6 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
   const minPrice = priced.length > 0 ? Math.min(...priced.map((i) => i.price)) : null
   const cheaperCount = myPrice !== null ? priced.filter((i) => i.price < myPrice).length : 0
 
-  // 改价提交：成功后关弹窗、本店价格即时切到新价；失败留在弹窗内展示源站错误
-  const newPrice = Number(editPrice)
-  const validPrice = editPrice !== '' && Number.isFinite(newPrice) && newPrice > 0
-
-  const openEdit = () => {
-    setEditPrice(myPrice !== null ? String(myPrice) : '')
-    setEditError('')
-    setEditing(true)
-  }
-
-  const submitPrice = async () => {
-    if (!product || !validPrice) return
-    setSaving(true)
-    setEditError('')
-    try {
-      await api.updateProductPrice(product.id, newPrice)
-      setLocalPrice(newPrice)
-      setEditing(false)
-    } catch (err: unknown) {
-      setEditError(err instanceof Error ? err.message : '改价失败')
-    } finally {
-      setSaving(false)
-    }
-  }
-
   return (
     <Modal open={!!product} onClose={onClose} variant="drawer">
       <div className="p-3 sm:p-6 overflow-hidden flex flex-col">
@@ -111,7 +84,10 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
             <p className="text-sm text-gray-800 truncate">{product?.description || '-'}</p>
             <p className="text-sm text-gray-500 mt-1">
               本店价格 <span className="font-medium text-gray-700">{myPrice !== null ? `¥${myPrice}` : '—'}</span>
-              <button onClick={openEdit} className="ml-2 text-xs text-blue-600 hover:text-blue-700 hover:underline">改价</button>
+              <button
+                onClick={() => product && setEditTarget({ productId: product.id, currentPrice: myPrice })}
+                className="ml-2 text-xs text-blue-600 hover:text-blue-700 hover:underline"
+              >改价</button>
             </p>
           </div>
         </div>
@@ -135,7 +111,7 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
                 {items.map((item) => {
                   const cheaper = item.price !== null && myPrice !== null && item.price < myPrice
                   return (
-                    <li key={`${item.merchant}-${item.description}-${item.price}`} className="flex items-center gap-3 py-2.5">
+                    <li key={item.id} className="flex items-center gap-3 py-2.5">
                       {item.imageUrl ? (
                         <img
                           src={item.imageUrl}
@@ -176,34 +152,12 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
       </div>
 
       {/* 改价弹窗：嵌套在抽屉之上，Esc/遮罩只作用于顶层 */}
-      {editing && (
-        <Modal open onClose={() => setEditing(false)} size="sm" disableClose>
-          <div className="p-5">
-            <h3 className="text-base font-bold text-gray-800 mb-4">修改价格</h3>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-gray-400">¥</span>
-              <input
-                aria-label="新价格"
-                type="number"
-                autoFocus
-                value={editPrice}
-                onChange={(e) => setEditPrice(e.target.value)}
-                disabled={saving}
-                className="w-32 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-              <span className="text-xs text-gray-400">当前 {myPrice !== null ? `¥${myPrice}` : '—'}</span>
-            </div>
-            {editError && <p className="text-xs text-red-500 mt-2">{editError}</p>}
-            <div className="flex justify-end gap-2 mt-5">
-              <button onClick={() => setEditing(false)} disabled={saving}
-                className="px-4 py-2 border border-gray-300 rounded-md text-sm text-gray-600 hover:bg-gray-50">取 消</button>
-              <button onClick={submitPrice} disabled={!validPrice || saving}
-                className="px-4 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed">
-                {saving ? '改价中...' : '确 定'}
-              </button>
-            </div>
-          </div>
-        </Modal>
+      {product && editTarget && (
+        <PriceEditModal
+          target={editTarget}
+          onClose={() => setEditTarget(null)}
+          onUpdated={(price) => setLocalPrice(price)}
+        />
       )}
     </Modal>
   )

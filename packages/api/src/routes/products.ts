@@ -388,6 +388,10 @@ interface GxhyImgSearchResponse {
 }
 
 interface GxhySortItem {
+  /** 商品 uuid（2026-12-17 实测整页 97/97 唯一；pid 同页可重复，勿用作 key） */
+  id: string | null
+  /** 10 位数字商品编码，同为整页唯一，id 缺失时兜底 */
+  code: string | null
   /** 商家手填短标题（≤29 字符，常为描述截断/改写版，价格可能被改） */
   title: string | null
   /** 完整商品描述 */
@@ -434,6 +438,7 @@ products.post('/:id/price-compare', async (c) => {
     // 保持接口返回顺序展示（不排序）；展示描述而非 gxhy 的短 title（title 是
     // 商家单独维护的 ≤29 字符引流标题，与真实描述有出入，价格都可能被改）
     const items = (body.data.sortList || []).map((s): PriceCompareItem => ({
+      id: s.id || s.code || '',
       description: s.description || s.title || '',
       merchant: s.address || '',
       price: typeof s.price === 'number' ? s.price : null,

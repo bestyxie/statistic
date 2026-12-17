@@ -355,6 +355,8 @@ export interface DailyProductsResult {
 
 /** 比价结果里的一条外部商家报价（由 gxhy 以图搜图结果映射而来） */
 export interface PriceCompareItem {
+  /** 源站商品 uuid，列表渲染的稳定 key（2026-12-17 实测整页唯一；pid 同页可重复） */
+  id: string
   description: string
   merchant: string
   price: number | null
