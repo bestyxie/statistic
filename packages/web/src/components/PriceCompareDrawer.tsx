@@ -132,7 +132,18 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
                         <div className="w-16 h-16 rounded bg-gray-100 shrink-0" />
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm text-gray-800 font-medium truncate">{item.merchant || '—'}</p>
+                        <p className="text-sm text-gray-800 font-medium truncate">
+                          {item.merchantUid ? (
+                            <a
+                              href={`https://gxhy1688.com/Shopindex?marketCode=gz&uid=${item.merchantUid}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="hover:text-blue-600 hover:underline"
+                            >{item.merchant || '—'}</a>
+                          ) : (
+                            item.merchant || '—'
+                          )}
+                        </p>
                         {/* 外部描述自带换行：去换行单行截断；wrapper 置 block 才有省略号
                             （默认 inline-block 不受列宽约束）；悬停弹层锚定鼠标右下角看全文 */}
                         <HoverPopup

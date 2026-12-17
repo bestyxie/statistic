@@ -93,7 +93,7 @@ describe('Transfer 页面', () => {
   it('点比价打开比价抽屉：按首图直比、源价参与比较', async () => {
     vi.mocked(api.priceCompareByImage).mockResolvedValue({
       myPrice: 888,
-      items: [{ id: 'gx-1', description: '同款描述', merchant: '档口甲', price: 666, imageUrl: '', createdTime: null }],
+      items: [{ id: 'gx-1', merchantUid: '', description: '同款描述', merchant: '档口甲', price: 666, imageUrl: '', createdTime: null }],
     })
     render(<Transfer />)
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })

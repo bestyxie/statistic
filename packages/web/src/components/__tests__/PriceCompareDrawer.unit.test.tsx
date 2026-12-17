@@ -30,9 +30,9 @@ const product: Product = {
 const result: PriceCompareResult = {
   myPrice: 160,
   items: [
-    { id: 'gx-1', description: '贵同款描述', merchant: '档口乙', price: 300, imageUrl: 'http://img.example.com/2.jpg', createdTime: 1796107649000 },
-    { id: 'gx-2', description: '便宜同款描述', merchant: '档口甲', price: 80, imageUrl: 'http://img.example.com/1.jpg', createdTime: 1795665961000 },
-    { id: 'gx-3', description: '无价同款描述', merchant: '档口丙', price: null, imageUrl: 'http://img.example.com/3.jpg', createdTime: null },
+    { id: 'gx-1', merchantUid: 'shop-b', description: '贵同款描述', merchant: '档口乙', price: 300, imageUrl: 'http://img.example.com/2.jpg', createdTime: 1796107649000 },
+    { id: 'gx-2', merchantUid: 'shop-a', description: '便宜同款描述', merchant: '档口甲', price: 80, imageUrl: 'http://img.example.com/1.jpg', createdTime: 1795665961000 },
+    { id: 'gx-3', merchantUid: '', description: '无价同款描述', merchant: '档口丙', price: null, imageUrl: 'http://img.example.com/3.jpg', createdTime: null },
   ],
 }
 
@@ -76,6 +76,13 @@ describe('PriceCompareDrawer', () => {
     expect(screen.getByText('上架 2026-12-01')).toBeInTheDocument()
     expect(screen.getByText('上架 2026-11-26')).toBeInTheDocument()
     expect(screen.queryByText('上架 -')).toBeNull()
+
+    // 店名渲染成源店铺外链（新 tab）；无 uid 的保持纯文本
+    const link = screen.getByRole('link', { name: '档口甲' })
+    expect(link).toHaveAttribute('href', 'https://gxhy1688.com/Shopindex?marketCode=gz&uid=shop-a')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+    expect(screen.queryByRole('link', { name: '档口丙' })).toBeNull()
   })
 
   it('请求失败显示错误与重试按钮，重试成功后渲染结果', async () => {
@@ -178,7 +185,7 @@ describe('PriceCompareDrawer', () => {
   it('结果描述去换行单行截断，悬停浮层显示完整原文', async () => {
     vi.mocked(api.priceCompare).mockResolvedValueOnce({
       myPrice: null,
-      items: [{ id: 'gx-9', description: '福袋托特\n松弛感通勤天花板', merchant: '档口甲', price: 80, imageUrl: '', createdTime: null }],
+      items: [{ id: 'gx-9', merchantUid: '', description: '福袋托特\n松弛感通勤天花板', merchant: '档口甲', price: 80, imageUrl: '', createdTime: null }],
     })
     render(<PriceCompareDrawer product={product} onClose={() => {}} />)
 

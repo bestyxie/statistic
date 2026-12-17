@@ -392,6 +392,8 @@ interface GxhySortItem {
   id: string | null
   /** 10 位数字商品编码，同为整页唯一，id 缺失时兜底 */
   code: string | null
+  /** 店铺 uid——图搜结果里唯一有值的店铺标识（uid 字段恒为 null），与 address 一一对应 */
+  holder: string | null
   /** 商家手填短标题（≤29 字符，常为描述截断/改写版，价格可能被改） */
   title: string | null
   /** 完整商品描述 */
@@ -435,6 +437,7 @@ async function gxhySearchByImage(imageUrl: string): Promise<PriceCompareItem[]> 
     id: s.id || s.code || '',
     description: s.description || s.title || '',
     merchant: s.address || '',
+    merchantUid: s.holder || '',
     price: typeof s.price === 'number' ? s.price : null,
     imageUrl: (s.pics && s.pics.picList[0]) || '',
     createdTime: typeof s.createdTime === 'number' ? s.createdTime : null,

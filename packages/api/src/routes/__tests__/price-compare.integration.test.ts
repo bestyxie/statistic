@@ -6,6 +6,8 @@ import type { PriceCompareItem } from '@statistic/shared'
 /** gxhy 以图搜图接口返回的原始商品（仅测试用到的字段） */
 interface GxhyItem {
   id: string
+  /** 店铺 uid（图搜结果里唯一有值的店铺标识，uid 字段恒为 null） */
+  holder: string | null
   title: string
   description: string | null
   address: string
@@ -47,9 +49,9 @@ describe('POST /products/:id/price-compare', () => {
         return new Response(new Uint8Array([1, 2, 3]))
       }
       return new Response(gxhyBody([
-        { id: 'gx-uuid-1', title: '贵的短标题', description: '贵同款完整描述', address: '档口乙', price: 300, pics: { picList: ['http://img.example.com/2.jpg'] }, createdTime: 1796107649000 },
-        { id: 'gx-uuid-2', title: '便宜的短标题', description: '便宜同款完整描述', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] }, createdTime: 1795665961000 },
-        { id: 'gx-uuid-3', title: '无价短标题', description: null, address: '档口丙', price: null, pics: { picList: ['http://img.example.com/3.jpg'] }, createdTime: null },
+        { id: 'gx-uuid-1', holder: 'shop-b', title: '贵的短标题', description: '贵同款完整描述', address: '档口乙', price: 300, pics: { picList: ['http://img.example.com/2.jpg'] }, createdTime: 1796107649000 },
+        { id: 'gx-uuid-2', holder: 'shop-a', title: '便宜的短标题', description: '便宜同款完整描述', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] }, createdTime: 1795665961000 },
+        { id: 'gx-uuid-3', holder: null, title: '无价短标题', description: null, address: '档口丙', price: null, pics: { picList: ['http://img.example.com/3.jpg'] }, createdTime: null },
       ]))
     })
 
@@ -62,6 +64,7 @@ describe('POST /products/:id/price-compare', () => {
     expect(body.items.map((i) => i.description)).toEqual(['贵同款完整描述', '便宜同款完整描述', '无价短标题'])
     expect(body.items[0]).toEqual({
       id: 'gx-uuid-1',
+      merchantUid: 'shop-b',
       description: '贵同款完整描述',
       merchant: '档口乙',
       price: 300,
@@ -180,7 +183,7 @@ describe('POST /products/price-compare（源站商品按图直比，不入库）
         return new Response(new Uint8Array([1, 2, 3]))
       }
       return new Response(gxhyBody([
-        { id: 'gx-1', title: '同款短标题', description: '同款完整描述', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] }, createdTime: 1795665961000 },
+        { id: 'gx-1', holder: 'shop-a', title: '同款短标题', description: '同款完整描述', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] }, createdTime: 1795665961000 },
       ]))
     })
 
@@ -191,6 +194,7 @@ describe('POST /products/price-compare（源站商品按图直比，不入库）
     expect(body.myPrice).toBe(160)
     expect(body.items[0]).toEqual({
       id: 'gx-1',
+      merchantUid: 'shop-a',
       description: '同款完整描述',
       merchant: '档口甲',
       price: 80,

@@ -359,6 +359,8 @@ export interface PriceCompareItem {
   id: string
   description: string
   merchant: string
+  /** 档口店铺 uid（上游 holder；图搜结果 uid 字段恒为 null），拼源店铺页链接用，缺失为空串 */
+  merchantUid: string
   price: number | null
   imageUrl: string
   /** 商品上架时间（上游 createdTime 毫秒时间戳），缺失为 null */
