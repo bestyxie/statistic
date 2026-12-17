@@ -176,6 +176,22 @@ describe('PriceCompareDrawer', () => {
     expect(screen.queryByRole('button', { name: '改价' })).toBeNull()
   })
 
+  it('点复制 uid 把 holder 写入剪贴板；无 uid 的行不渲染按钮', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    render(<PriceCompareDrawer product={product} onClose={() => {}} />)
+    await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
+
+    const buttons = screen.getAllByRole('button', { name: '复制 uid' })
+    // 3 行里只有 2 行有 merchantUid
+    expect(buttons).toHaveLength(2)
+
+    fireEvent.click(buttons[1]) // 档口甲 → shop-a
+    expect(writeText).toHaveBeenCalledWith('shop-a')
+    fireEvent.click(buttons[0]) // 档口乙 → shop-b
+    expect(writeText).toHaveBeenCalledWith('shop-b')
+  })
+
   it('product 为空时不请求、不渲染面板内容', () => {
     render(<PriceCompareDrawer product={null} onClose={() => {}} />)
     expect(api.priceCompare).not.toHaveBeenCalled()
