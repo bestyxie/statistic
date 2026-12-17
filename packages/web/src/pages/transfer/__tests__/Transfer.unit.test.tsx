@@ -9,6 +9,7 @@ vi.mock('../../../lib/api', () => ({
     getTransferSourceList: vi.fn(),
     getTransferLabels: vi.fn(),
     transferProduct: vi.fn(),
+    priceCompareByImage: vi.fn(),
   },
 }))
 
@@ -87,6 +88,20 @@ describe('Transfer 页面', () => {
     expect(await screen.findByText('1265240058')).toBeInTheDocument()
     // 成功后重拉列表刷新「已搬运」角标
     await waitFor(() => expect(api.getTransferSourceList).toHaveBeenCalledTimes(2))
+  })
+
+  it('点比价打开比价抽屉：按首图直比、源价参与比较', async () => {
+    vi.mocked(api.priceCompareByImage).mockResolvedValue({
+      myPrice: 888,
+      items: [{ id: 'gx-1', description: '同款描述', merchant: '档口甲', price: 666, imageUrl: '', createdTime: null }],
+    })
+    render(<Transfer />)
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
+    await screen.findByText('源头工厂直销')
+
+    fireEvent.click(screen.getByText('比价'))
+    await waitFor(() => expect(api.priceCompareByImage).toHaveBeenCalledWith('http://img/0.jpg', 888))
+    expect(await screen.findByText('档口甲')).toBeInTheDocument()
   })
 
   it('切源店标签触发按 label_id 重拉列表', async () => {

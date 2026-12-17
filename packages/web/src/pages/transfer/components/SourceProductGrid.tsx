@@ -19,13 +19,15 @@ interface SourceProductGridProps {
   onNext: () => void
   onTransfer: (item: TransferSourceProduct) => void
   onBatchTransfer: (items: TransferSourceProduct[]) => void
+  /** 单件比价（源站商品按首图直比） */
+  onCompare: (item: TransferSourceProduct) => void
 }
 
 /** 源店铺商品网格：搜索、标签筛选、翻页、多选、单件/批量搬运入口 */
 export default function SourceProductGrid({
   items, loading, error, keyword, onKeywordChange, onSearch,
   shopLabels, label, onLabelChange,
-  page, hasMore, onPrev, onNext, onTransfer, onBatchTransfer,
+  page, hasMore, onPrev, onNext, onTransfer, onBatchTransfer, onCompare,
 }: SourceProductGridProps) {
   // 勾选按 code 记账；展示与提交都以「当前 items ∩ selected」为准，
   // 翻页/换店后残留的 code 不可见也无副作用，无需清理
@@ -120,11 +122,17 @@ export default function SourceProductGrid({
                     />
                     选择
                   </label>
-                  <button
-                    onClick={() => onTransfer(p)}
-                    disabled={p.is_video}
-                    className="text-blue-600 hover:text-blue-800 text-sm disabled:text-gray-300 disabled:cursor-not-allowed"
-                  >搬运</button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => onTransfer(p)}
+                      disabled={p.is_video}
+                      className="text-blue-600 hover:text-blue-800 text-sm disabled:text-gray-300 disabled:cursor-not-allowed"
+                    >搬运</button>
+                    <button
+                      onClick={() => onCompare(p)}
+                      className="text-cyan-600 hover:text-cyan-800 text-sm"
+                    >比价</button>
+                  </div>
                 </div>
               </div>
             ))}

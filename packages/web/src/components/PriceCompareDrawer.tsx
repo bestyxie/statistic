@@ -8,10 +8,13 @@ import type { PriceCompareItem, PriceCompareResult } from '@statistic/shared'
 
 /** 发起比价所需的最小商品信息（Product、LabelProductStat 均结构兼容） */
 export interface PriceCompareTarget {
-  id: string
+  /** 本店商品 id；搬运页源站商品（未入库）传 null——走按图直比且无改价入口 */
+  id: string | null
   image_url: string
   description: string
   sku: string
+  /** 仅源站商品（id=null）需要：现价作为 myPrice 参与比较 */
+  sourcePrice?: number | null
 }
 
 interface Props {
@@ -48,7 +51,10 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
       setResult(null)
       setLocalPrice(null)
       try {
-        setResult(await api.priceCompare(product.id))
+        // 入库商品按 D1 id 比（可改价）；源站商品按首图直比
+        setResult(product.id !== null
+          ? await api.priceCompare(product.id)
+          : await api.priceCompareByImage(product.image_url, product.sourcePrice ?? null))
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : '比价失败')
       } finally {
@@ -84,10 +90,12 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
             <p className="text-sm text-gray-800 truncate">{product?.description || '-'}</p>
             <p className="text-sm text-gray-500 mt-1">
               本店价格 <span className="font-medium text-gray-700">{myPrice !== null ? `¥${myPrice}` : '—'}</span>
-              <button
-                onClick={() => product && setEditTarget({ productId: product.id, currentPrice: myPrice })}
-                className="ml-2 text-xs text-blue-600 hover:text-blue-700 hover:underline"
-              >改价</button>
+              {product?.id && (
+                <button
+                  onClick={() => product.id && setEditTarget({ productId: product.id, currentPrice: myPrice })}
+                  className="ml-2 text-xs text-blue-600 hover:text-blue-700 hover:underline"
+                >改价</button>
+              )}
             </p>
           </div>
         </div>

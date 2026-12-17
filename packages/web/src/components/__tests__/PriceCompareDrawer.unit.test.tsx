@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Product, PriceCompareResult } from '@statistic/shared'
 
 vi.mock('../../lib/api', () => ({
-  api: { priceCompare: vi.fn(), updateProductPrice: vi.fn() },
+  api: { priceCompare: vi.fn(), priceCompareByImage: vi.fn(), updateProductPrice: vi.fn() },
 }))
 
 const { api } = await import('../../lib/api')
@@ -152,6 +152,21 @@ describe('PriceCompareDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: '取 消' }))
     expect(screen.queryByLabelText('新价格')).toBeNull()
     expect(api.updateProductPrice).not.toHaveBeenCalled()
+  })
+
+  it('源站商品（无 id）按图直比：调 priceCompareByImage，不出现改价入口', async () => {
+    vi.mocked(api.priceCompareByImage).mockResolvedValue(result)
+    render(
+      <PriceCompareDrawer
+        product={{ id: null, image_url: 'http://img.example.com/cover.jpg', description: '源站腰带', sku: '1259736886', sourcePrice: 160 }}
+        onClose={() => {}}
+      />,
+    )
+
+    await waitFor(() => expect(api.priceCompareByImage).toHaveBeenCalledWith('http://img.example.com/cover.jpg', 160))
+    expect(api.priceCompare).not.toHaveBeenCalled()
+    expect(await screen.findByText('档口甲')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '改价' })).toBeNull()
   })
 
   it('product 为空时不请求、不渲染面板内容', () => {

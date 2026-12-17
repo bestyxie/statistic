@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { SourceShop, TransferLabel, TransferShopLabel, TransferSourceProduct } from '@statistic/shared'
 import { api } from '../../lib/api'
+import PriceCompareDrawer, { type PriceCompareTarget } from '../../components/PriceCompareDrawer'
 import ShopPicker from './components/ShopPicker'
 import SourceProductGrid from './components/SourceProductGrid'
 import TransferDialog, { type TransferPlan } from './components/TransferDialog'
@@ -23,6 +24,8 @@ export default function Transfer() {
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
   const [dialogItems, setDialogItems] = useState<TransferSourceProduct[] | null>(null)
+  // 源站商品比价：未入库无 D1 id，走按图直比（myPrice 用源价）
+  const [compareTarget, setCompareTarget] = useState<PriceCompareTarget | null>(null)
 
   const refreshShops = useCallback(async () => {
     try {
@@ -149,12 +152,21 @@ export default function Transfer() {
           }}
           onTransfer={(item) => setDialogItems([item])}
           onBatchTransfer={(list) => setDialogItems(list)}
+          onCompare={(item) => setCompareTarget({
+            id: null,
+            image_url: item.pics[0] || '',
+            description: item.description,
+            sku: item.code,
+            sourcePrice: item.price,
+          })}
         />
       )}
 
       {queue.items.length > 0 && (
         <TransferQueue items={queue.items} onRetry={queue.retry} onClear={queue.clear} />
       )}
+
+      <PriceCompareDrawer product={compareTarget} onClose={() => setCompareTarget(null)} />
 
       {dialogItems && (
         <TransferDialog

@@ -403,6 +403,44 @@ interface GxhySortItem {
   createdTime: number | null
 }
 
+/** 下载封面并调 gxhy 以图搜图（两个比价端点共用），失败抛 Error(给用户的错误文案) */
+async function gxhySearchByImage(imageUrl: string): Promise<PriceCompareItem[]> {
+  // 下载封面图（8s 超时）
+  let imageBytes: ArrayBuffer
+  try {
+    const imgResp = await fetch(imageUrl, { signal: AbortSignal.timeout(8000) })
+    if (!imgResp.ok) throw new Error('封面图下载失败')
+    imageBytes = await imgResp.arrayBuffer()
+  } catch {
+    throw new Error('封面图下载失败')
+  }
+
+  // 调 gxhu 以图搜图（15s 超时），只取第一页（index=0，约 96 条）
+  const form = new FormData()
+  form.append('file', new File([imageBytes], 'cover.jpg', { type: 'image/jpeg' }))
+  form.append('index', '0')
+  let body: GxhyImgSearchResponse
+  try {
+    const resp = await fetch(GXHY_IMG_SEARCH_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(15000) })
+    body = await resp.json<GxhyImgSearchResponse>()
+  } catch {
+    throw new Error('比价服务暂不可用')
+  }
+  if (body.success === false || !body.data) {
+    throw new Error(body.msg || '比价服务暂不可用')
+  }
+  // 保持接口返回顺序展示（不排序）；展示描述而非 gxhy 的短 title（title 是
+  // 商家单独维护的 ≤29 字符引流标题，与真实描述有出入，价格都可能被改）
+  return (body.data.sortList || []).map((s): PriceCompareItem => ({
+    id: s.id || s.code || '',
+    description: s.description || s.title || '',
+    merchant: s.address || '',
+    price: typeof s.price === 'number' ? s.price : null,
+    imageUrl: (s.pics && s.pics.picList[0]) || '',
+    createdTime: typeof s.createdTime === 'number' ? s.createdTime : null,
+  }))
+}
+
 products.post('/:id/price-compare', async (c) => {
   const db = c.env.DB
   const product = await db.prepare('SELECT image_url, price FROM products WHERE id = ?')
@@ -412,45 +450,30 @@ products.post('/:id/price-compare', async (c) => {
   }
   const myPrice = Number.parseFloat(product.price || '')
 
-  // 下载封面图（8s 超时）
-  let imageBytes: ArrayBuffer
   try {
-    const imgResp = await fetch(product.image_url, { signal: AbortSignal.timeout(8000) })
-    if (!imgResp.ok) {
-      return c.json({ error: '封面图下载失败' }, 502)
-    }
-    imageBytes = await imgResp.arrayBuffer()
-  } catch {
-    return c.json({ error: '封面图下载失败' }, 502)
+    const items = await gxhySearchByImage(product.image_url)
+    return c.json({ items, myPrice: Number.isFinite(myPrice) ? myPrice : null } satisfies PriceCompareResult)
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '比价服务暂不可用' }, 502)
   }
+})
 
-  // 调 gxhu 以图搜图（15s 超时），只取第一页（index=0，约 96 条）
-  const form = new FormData()
-  form.append('file', new File([imageBytes], 'cover.jpg', { type: 'image/jpeg' }))
-  form.append('index', '0')
-  let result: PriceCompareResult
+// 按图直比：搬运页源站商品（未入库、无 D1 id）用，图址与现价由调用方直传
+products.post('/price-compare', async (c) => {
+  const body = await c.req.json<{ image_url?: unknown; price?: unknown }>()
+    .catch((): { image_url?: unknown; price?: unknown } => ({}))
+  const imageUrl = body.image_url
+  if (typeof imageUrl !== 'string' || imageUrl === '') {
+    return c.json({ error: '缺少封面图地址，无法比价' }, 400)
+  }
+  const myPrice = typeof body.price === 'number' && Number.isFinite(body.price) ? body.price : null
+
   try {
-    const resp = await fetch(GXHY_IMG_SEARCH_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(15000) })
-    const body = await resp.json<GxhyImgSearchResponse>()
-    if (body.success === false || !body.data) {
-      return c.json({ error: body.msg || '比价服务暂不可用' }, 502)
-    }
-    // 保持接口返回顺序展示（不排序）；展示描述而非 gxhy 的短 title（title 是
-    // 商家单独维护的 ≤29 字符引流标题，与真实描述有出入，价格都可能被改）
-    const items = (body.data.sortList || []).map((s): PriceCompareItem => ({
-      id: s.id || s.code || '',
-      description: s.description || s.title || '',
-      merchant: s.address || '',
-      price: typeof s.price === 'number' ? s.price : null,
-      imageUrl: (s.pics && s.pics.picList[0]) || '',
-      createdTime: typeof s.createdTime === 'number' ? s.createdTime : null,
-    }))
-    result = { items, myPrice: Number.isFinite(myPrice) ? myPrice : null }
-  } catch {
-    return c.json({ error: '比价服务暂不可用' }, 502)
+    const items = await gxhySearchByImage(imageUrl)
+    return c.json({ items, myPrice } satisfies PriceCompareResult)
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '比价服务暂不可用' }, 502)
   }
-
-  return c.json(result)
 })
 
 // --- 改价（比价后直接改源站价格）---
@@ -469,7 +492,7 @@ interface YxcPriceEnvelope {
 
 products.post('/:id/price', async (c) => {
   const db = c.env.DB
-  const body = await c.req.json<{ price?: unknown }>().catch(() => ({}) )
+  const body = await c.req.json<{ price?: unknown }>().catch((): { price?: unknown } => ({}))
   const price = body.price
 
   if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {

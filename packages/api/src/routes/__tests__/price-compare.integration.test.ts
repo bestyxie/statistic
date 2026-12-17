@@ -18,7 +18,7 @@ function gxhyBody(sortList: GxhyItem[] | null): string {
   return JSON.stringify({ encrypt: false, success: true, data: { region: [], sortList, requestId: 'r-1' } })
 }
 
-async function callCompare(db: LocalD1, productId: string): Promise<Response> {
+async function callCompare(db: LocalD1, productId: string) {
   return productsRoutes.fetch(new Request(`http://localhost/${productId}/price-compare`, { method: 'POST' }), { DB: db })
 }
 
@@ -150,5 +150,101 @@ describe('POST /products/:id/price-compare', () => {
     expect(res.status).toBe(502)
     const body = await res.json() as { error: string }
     expect(body.error).toBe('比价服务暂不可用')
+  })
+})
+
+describe('POST /products/price-compare（源站商品按图直比，不入库）', () => {
+  let db: LocalD1
+  const fetchMock = vi.fn()
+
+  beforeEach(async () => {
+    db = await createInMemoryD1()
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  async function callByImage(body: unknown) {
+    return productsRoutes.fetch(new Request('http://localhost/price-compare', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }), { DB: db })
+  }
+
+  it('按传入图片地址搜同款，price 作为 myPrice 透传', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === 'http://img.example.com/src.jpg') {
+        return new Response(new Uint8Array([1, 2, 3]))
+      }
+      return new Response(gxhyBody([
+        { id: 'gx-1', title: '同款短标题', description: '同款完整描述', address: '档口甲', price: 80, pics: { picList: ['http://img.example.com/1.jpg'] }, createdTime: 1795665961000 },
+      ]))
+    })
+
+    const res = await callByImage({ image_url: 'http://img.example.com/src.jpg', price: 160 })
+
+    expect(res.status).toBe(200)
+    const body = await res.json() as { items: PriceCompareItem[]; myPrice: number | null }
+    expect(body.myPrice).toBe(160)
+    expect(body.items[0]).toEqual({
+      id: 'gx-1',
+      description: '同款完整描述',
+      merchant: '档口甲',
+      price: 80,
+      imageUrl: 'http://img.example.com/1.jpg',
+      createdTime: 1795665961000,
+    })
+
+    // 图搜请求携带 file + index=0
+    const gxhyCall = fetchMock.mock.calls.find(([u]) => String(u).includes('getImgSearchResultV2'))
+    const form = gxhyCall?.[1]?.body as FormData
+    expect(form.get('index')).toBe('0')
+    expect(form.get('file')).toBeTruthy()
+  })
+
+  it('price 缺失或非数字时 myPrice 为 null', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === 'http://img.example.com/src.jpg') {
+        return new Response(new Uint8Array([1]))
+      }
+      return new Response(gxhyBody([]))
+    })
+
+    for (const bad of [undefined, 'abc', null]) {
+      const res = await callByImage({ image_url: 'http://img.example.com/src.jpg', price: bad })
+      expect(res.status).toBe(200)
+      expect((await res.json() as { myPrice: number | null }).myPrice).toBeNull()
+    }
+  })
+
+  it('缺 image_url 返回 400，不发起外呼', async () => {
+    const res = await callByImage({ price: 160 })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: '缺少封面图地址，无法比价' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('图片下载失败返回 502', async () => {
+    fetchMock.mockImplementation(async () => new Response('not found', { status: 404 }))
+
+    const res = await callByImage({ image_url: 'http://img.example.com/src.jpg', price: 160 })
+    expect(res.status).toBe(502)
+    expect(await res.json()).toEqual({ error: '封面图下载失败' })
+  })
+
+  it('gxhy 业务失败透传其错误信息', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === 'http://img.example.com/src.jpg') {
+        return new Response(new Uint8Array([1]))
+      }
+      return new Response(JSON.stringify({ success: false, msg: '服务器繁忙，请稍后再试！' }))
+    })
+
+    const res = await callByImage({ image_url: 'http://img.example.com/src.jpg', price: 160 })
+    expect(res.status).toBe(502)
+    expect(await res.json()).toEqual({ error: '服务器繁忙，请稍后再试！' })
   })
 })

@@ -320,6 +320,8 @@ export const api = {
     ),
   priceCompare: (productId: string) =>
     request<PriceCompareResult>(`/products/${productId}/price-compare`, { method: 'POST' }),
+  priceCompareByImage: (imageUrl: string, price: number | null) =>
+    request<PriceCompareResult>('/products/price-compare', { method: 'POST', body: JSON.stringify({ image_url: imageUrl, price }) }),
   updateProductPrice: (productId: string, price: number) =>
     request<{ price: number }>(`/products/${productId}/price`, { method: 'POST', body: JSON.stringify({ price }) }),
 

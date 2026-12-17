@@ -11,7 +11,7 @@ function yxcJson(payload: Record<string, unknown>): Response {
   return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json;charset=UTF-8' } })
 }
 
-function callPrice(db: LocalD1, productId: string, price: unknown): Promise<Response> {
+async function callPrice(db: LocalD1, productId: string, price: unknown) {
   return productsRoutes.fetch(new Request(`http://localhost/${productId}/price`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ price }),
   }), { DB: db })

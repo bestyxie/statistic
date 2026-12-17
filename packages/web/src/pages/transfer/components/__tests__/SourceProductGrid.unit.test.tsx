@@ -46,6 +46,7 @@ function setupProps(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> 
     onNext: vi.fn(),
     onTransfer: vi.fn(),
     onBatchTransfer: vi.fn(),
+    onCompare: vi.fn(),
     ...overrides,
   }
 }
@@ -80,6 +81,12 @@ describe('SourceProductGrid', () => {
     const props = setup({ items: [item()] })
     fireEvent.click(screen.getByText('搬运'))
     expect(props.onTransfer).toHaveBeenCalledWith(expect.objectContaining({ code: '1259736886' }))
+  })
+
+  it('点比价按钮触发 onCompare', () => {
+    const props = setup({ items: [item()] })
+    fireEvent.click(screen.getByText('比价'))
+    expect(props.onCompare).toHaveBeenCalledWith(expect.objectContaining({ code: '1259736886' }))
   })
 
   it('勾选后显示已选数，批量搬运传出选中件', () => {
