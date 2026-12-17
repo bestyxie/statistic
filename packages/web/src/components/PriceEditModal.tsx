@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../lib/api'
+import { computeNewPrice, parsePriceInput } from '../lib/priceEdit'
 import Modal from './ui/Modal'
 
 /** 发起改价所需的最小商品信息 */
@@ -20,11 +21,11 @@ export default function PriceEditModal({ target, onClose, onUpdated }: Props) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const newPrice = Number(priceInput)
-  const validPrice = priceInput !== '' && Number.isFinite(newPrice) && newPrice > 0
+  const parsed = parsePriceInput(priceInput)
+  const newPrice = parsed ? computeNewPrice(target.currentPrice, parsed) : null
 
   const submit = async () => {
-    if (!validPrice) return
+    if (newPrice === null) return
     setSaving(true)
     setError('')
     try {
@@ -46,20 +47,32 @@ export default function PriceEditModal({ target, onClose, onUpdated }: Props) {
           <span className="text-sm text-gray-400">¥</span>
           <input
             aria-label="新价格"
-            type="number"
+            type="text"
             autoFocus
             value={priceInput}
             onChange={(e) => setPriceInput(e.target.value)}
             disabled={saving}
-            className="w-32 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            placeholder="目标价 或 +10 / -10"
+            className="w-44 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <span className="text-xs text-gray-400">当前 {target.currentPrice !== null ? `¥${target.currentPrice}` : '—'}</span>
         </div>
+        {parsed?.mode === 'relative' ? (
+          newPrice !== null ? (
+            <p className="text-xs text-blue-600 mt-2">调整后价格：¥{newPrice}</p>
+          ) : (
+            <p className="text-xs text-red-500 mt-2">
+              {target.currentPrice === null ? '当前无价格，无法按增减改价' : '调整后价格必须大于 0'}
+            </p>
+          )
+        ) : (
+          <p className="text-xs text-gray-400 mt-2">支持直接输入目标价，或 +10 / -10 增减</p>
+        )}
         {error && <p className="text-xs text-red-500 mt-2">{error}</p>}
         <div className="flex justify-end gap-2 mt-5">
           <button onClick={onClose} disabled={saving}
             className="px-4 py-2 border border-gray-300 rounded-md text-sm text-gray-600 hover:bg-gray-50">取 消</button>
-          <button onClick={submit} disabled={!validPrice || saving}
+          <button onClick={submit} disabled={newPrice === null || saving}
             className="px-4 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed">
             {saving ? '改价中...' : '确 定'}
           </button>

@@ -96,7 +96,7 @@ describe('PriceCompareDrawer', () => {
     await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: '改价' }))
-    expect(screen.getByLabelText('新价格')).toHaveValue(160)
+    expect(screen.getByLabelText('新价格')).toHaveValue('160')
 
     fireEvent.change(screen.getByLabelText('新价格'), { target: { value: '128' } })
     fireEvent.click(screen.getByRole('button', { name: '确 定' }))
@@ -105,6 +105,21 @@ describe('PriceCompareDrawer', () => {
     // 弹窗关闭、本店价格显示新价
     await waitFor(() => expect(screen.queryByLabelText('新价格')).toBeNull())
     expect(screen.getAllByText('¥128').length).toBeGreaterThan(0)
+  })
+
+  it('改价支持相对增减：输入 +10 按当前价计算并提交', async () => {
+    vi.mocked(api.updateProductPrice).mockResolvedValue({ price: 170 })
+    render(<PriceCompareDrawer product={product} onClose={() => {}} />)
+    await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '改价' }))
+    fireEvent.change(screen.getByLabelText('新价格'), { target: { value: '+10' } })
+    expect(screen.getByText('调整后价格：¥170')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '确 定' }))
+
+    await waitFor(() => expect(api.updateProductPrice).toHaveBeenCalledWith('p-1', 170))
+    await waitFor(() => expect(screen.queryByLabelText('新价格')).toBeNull())
+    expect(screen.getAllByText('¥170').length).toBeGreaterThan(0)
   })
 
   it('改价失败：弹窗内展示源站错误且不关闭', async () => {

@@ -7,6 +7,7 @@ import HoverPopup from '../../components/HoverPopup'
 import ProductDetailDrawer from '../../components/ProductDetailDrawer'
 import PriceCompareDrawer, { type PriceCompareTarget } from '../../components/PriceCompareDrawer'
 import PriceEditModal, { type PriceEditTarget } from '../../components/PriceEditModal'
+import BatchPriceEditModal, { type BatchPriceTarget } from '../../components/BatchPriceEditModal'
 import { useMessage } from '../../components/ui/useMessage'
 import AlbumViewer from './components/AlbumViewer'
 
@@ -59,7 +60,9 @@ export default function Album() {
   const [compareTarget, setCompareTarget] = useState<PriceCompareTarget | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const [priceOverrides, setPriceOverrides] = useState<Record<string, number | undefined>>({})
-  const [editTarget, setEditTarget] = useState<{ rowId: string; target: PriceEditTarget } | null>(null)
+  const [editTarget, setEditTarget] = useState<PriceEditTarget | null>(null)
+  const [selected, setSelected] = useState<Map<string, { label: string; price: number | null }>>(new Map())
+  const [batchTargets, setBatchTargets] = useState<BatchPriceTarget[] | null>(null)
 
   const handleRefresh = async (product: DailyProduct) => {
     if (!product.product_id) return
@@ -72,6 +75,43 @@ export default function Album() {
     } finally {
       setRefreshingId(null)
     }
+  }
+
+  const selectableItems = items.filter((p) => p.product_id)
+  const allSelected = selectableItems.length > 0 && selectableItems.every((p) => selected.has(p.product_id))
+
+  const toggleSelect = (product: DailyProduct) => {
+    if (!product.product_id) return
+    const id = product.product_id
+    setSelected((prev) => {
+      const next = new Map(prev)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.set(id, {
+          label: product.description || product.title || product.code,
+          price: priceOverrides[id] ?? product.price,
+        })
+      }
+      return next
+    })
+  }
+
+  const toggleSelectAll = () => {
+    setSelected((prev) => {
+      const next = new Map(prev)
+      if (allSelected) {
+        for (const p of selectableItems) next.delete(p.product_id)
+      } else {
+        for (const p of selectableItems) {
+          next.set(p.product_id, {
+            label: p.description || p.title || p.code,
+            price: priceOverrides[p.product_id] ?? p.price,
+          })
+        }
+      }
+      return next
+    })
   }
 
   return (
@@ -130,10 +170,37 @@ export default function Album() {
           <p className="text-center py-12 text-gray-400">暂无相册</p>
         ) : (
           <>
+            {selected.size > 0 && (
+              <div className="flex flex-wrap items-center gap-3 border-b border-blue-100 bg-blue-50 px-5 py-3">
+                <span className="text-sm text-blue-700">已选 {selected.size} 个商品</span>
+                <button
+                  onClick={() => setBatchTargets(Array.from(selected.entries()).map(([productId, info]) => ({
+                    productId,
+                    label: info.label,
+                    currentPrice: priceOverrides[productId] ?? info.price,
+                  })))}
+                  className="px-3 py-1.5 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700"
+                >批量改价</button>
+                <button
+                  onClick={() => setSelected(new Map())}
+                  className="px-3 py-1.5 border border-gray-300 bg-white text-gray-600 text-sm rounded-md hover:bg-gray-50"
+                >取消选择</button>
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 bg-gray-50">
+                    <th className="text-center py-3 px-3 w-10">
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        onChange={toggleSelectAll}
+                        disabled={selectableItems.length === 0}
+                        className="rounded border-gray-300"
+                        aria-label="全选"
+                      />
+                    </th>
                     <th className="text-left py-3 px-5 text-gray-500 font-medium">图片</th>
                     <th className="text-left py-3 px-5 text-gray-500 font-medium">描述</th>
                     <th className="text-right py-3 px-5 text-gray-500 font-medium">价格</th>
@@ -145,9 +212,22 @@ export default function Album() {
                   {items.map((p) => {
                     const cover = coverOf(p)
                     const count = imageCountOf(p)
-                    const price = priceOverrides[p.id] ?? p.price
+                    const price = p.product_id ? (priceOverrides[p.product_id] ?? p.price) : p.price
                     return (
-                      <tr key={p.id} className="border-b border-gray-100 hover:bg-gray-50">
+                      <tr key={p.id} className={`border-b border-gray-100 hover:bg-gray-50 ${p.product_id && selected.has(p.product_id) ? 'bg-blue-50' : ''}`}>
+                        <td className="py-3 px-3 text-center">
+                          {p.product_id ? (
+                            <input
+                              type="checkbox"
+                              checked={selected.has(p.product_id)}
+                              onChange={() => toggleSelect(p)}
+                              className="rounded border-gray-300"
+                              aria-label={`选择 ${p.code}`}
+                            />
+                          ) : (
+                            <input type="checkbox" disabled className="rounded border-gray-300" aria-label="不可选择" />
+                          )}
+                        </td>
                         <td className="py-3 px-5">
                           {cover ? (
                             <HoverPopup
@@ -181,7 +261,7 @@ export default function Album() {
                             <>
                               <button onClick={() => setStatId(p.product_id)} className="text-green-600 hover:text-green-800 mr-3">统计</button>
                               <button
-                                onClick={() => setEditTarget({ rowId: p.id, target: { productId: p.product_id, currentPrice: price } })}
+                                onClick={() => setEditTarget({ productId: p.product_id, currentPrice: price })}
                                 className="text-blue-600 hover:text-blue-800 mr-3"
                               >改价</button>
                               <button onClick={() => setCompareTarget(toCompareTarget(p))} className="text-cyan-600 hover:text-cyan-800 mr-3">比价</button>
@@ -227,11 +307,25 @@ export default function Album() {
       <PriceCompareDrawer product={compareTarget} onClose={() => setCompareTarget(null)} />
       {editTarget && (
         <PriceEditModal
-          target={editTarget.target}
+          target={editTarget}
           onClose={() => setEditTarget(null)}
           onUpdated={(newPrice) => {
-            const rowId = editTarget.rowId
-            setPriceOverrides((prev) => ({ ...prev, [rowId]: newPrice }))
+            const productId = editTarget.productId
+            setPriceOverrides((prev) => ({ ...prev, [productId]: newPrice }))
+          }}
+        />
+      )}
+      {batchTargets && (
+        <BatchPriceEditModal
+          targets={batchTargets}
+          onClose={() => setBatchTargets(null)}
+          onUpdated={(updated) => {
+            setPriceOverrides((prev) => ({ ...prev, ...updated }))
+            setSelected((prev) => {
+              const next = new Map(prev)
+              for (const id of Object.keys(updated)) next.delete(id)
+              return next
+            })
           }}
         />
       )}
