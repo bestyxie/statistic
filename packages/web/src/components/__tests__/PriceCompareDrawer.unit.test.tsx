@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Product, PriceCompareResult } from '@statistic/shared'
+import { MessageContext, type MessageApi } from '../ui/message-context'
 
 vi.mock('../../lib/api', () => ({
   api: { priceCompare: vi.fn(), priceCompareByImage: vi.fn(), updateProductPrice: vi.fn() },
@@ -179,7 +180,12 @@ describe('PriceCompareDrawer', () => {
   it('点复制 uid 把 holder 写入剪贴板；无 uid 的行不渲染按钮', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.assign(navigator, { clipboard: { writeText } })
-    render(<PriceCompareDrawer product={product} onClose={() => {}} />)
+    const message: MessageApi = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
+    render(
+      <MessageContext.Provider value={message}>
+        <PriceCompareDrawer product={product} onClose={() => {}} />
+      </MessageContext.Provider>,
+    )
     await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
 
     const buttons = screen.getAllByRole('button', { name: '复制 uid' })
@@ -188,8 +194,13 @@ describe('PriceCompareDrawer', () => {
 
     fireEvent.click(buttons[1]) // 档口甲 → shop-a
     expect(writeText).toHaveBeenCalledWith('shop-a')
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith('已复制 uid'))
+
+    // 复制失败走错误提示
+    vi.mocked(writeText).mockRejectedValueOnce(new Error('denied'))
     fireEvent.click(buttons[0]) // 档口乙 → shop-b
     expect(writeText).toHaveBeenCalledWith('shop-b')
+    await waitFor(() => expect(message.error).toHaveBeenCalledWith('复制失败'))
   })
 
   it('product 为空时不请求、不渲染面板内容', () => {

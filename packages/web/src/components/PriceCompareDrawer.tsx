@@ -3,6 +3,7 @@ import { api } from '../lib/api'
 import Modal from './ui/Modal'
 import HoverPopup from './HoverPopup'
 import PriceEditModal, { type PriceEditTarget } from './PriceEditModal'
+import { useMessage } from './ui/useMessage'
 import { useImagePreview } from './mobile/MobileImagePreview'
 import type { PriceCompareItem, PriceCompareResult } from '@statistic/shared'
 
@@ -33,6 +34,7 @@ function formatDate(ts: number): string {
 
 export default function PriceCompareDrawer({ product, onClose }: Props) {
   const { show: showImage } = useImagePreview()
+  const message = useMessage()
   const [result, setResult] = useState<PriceCompareResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -147,7 +149,11 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
                           </p>
                           {item.merchantUid && (
                             <button
-                              onClick={() => void navigator.clipboard.writeText(item.merchantUid)}
+                              onClick={() => {
+                                navigator.clipboard.writeText(item.merchantUid)
+                                  .then(() => message.success('已复制 uid'))
+                                  .catch(() => message.error('复制失败'))
+                              }}
                               title="复制店铺 uid"
                               className="shrink-0 text-xs text-gray-400 hover:text-blue-600"
                             >复制 uid</button>
