@@ -16,6 +16,7 @@ import {
   queryCustomerViewByCondition,
   queryVisitorRecordByUid,
 } from './query-best-selling'
+import { fetchAliyizhanCredentials } from './fetch-credentials'
 import { getBeijingYesterday, getBeijingToday } from './date-utils'
 
 const API_BASE = process.env.API_BASE || 'http://localhost:3001/api'
@@ -65,6 +66,11 @@ export async function importByVisitors(shopId?: string, searchDay: number = 1) {
 
   const token = loginData.token
   console.log('登录成功\n')
+  const aliyizhanCreds = await fetchAliyizhanCredentials(API_BASE, token)
+  if (!aliyizhanCreds) {
+    console.log('未配置 ali yizhan 凭证，请先在系统「凭证设置」页面配置')
+    process.exit(1)
+  }
 
   // 2. 获取所有访客（pageIndex=10 累积返回前11页数据）
   console.log('正在获取访客列表...')
@@ -72,7 +78,7 @@ export async function importByVisitors(shopId?: string, searchDay: number = 1) {
     pageIndex: 10,
     searchDay,
     pageSize: 30,
-  })
+  }, aliyizhanCreds)
 
   const allVisitors: VisitorItem[] = result?.data?.vroList ?? []
   const storeVisitorNum: number = result?.data?.vroVO?.storeVisitorNum ?? 0
@@ -102,7 +108,7 @@ export async function importByVisitors(shopId?: string, searchDay: number = 1) {
       const recordResult = await queryVisitorRecordByUid({
         visitorUid: uid,
         searchDay,
-      })
+      }, aliyizhanCreds)
 
       const records: ProductRecord[] = recordResult?.data?.vroList ?? []
 

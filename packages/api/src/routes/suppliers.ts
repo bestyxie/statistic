@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import crypto from 'crypto'
+import type { RouteEnv } from '../utils/account'
 
 const ENCRYPT_KEY = 'wxtdefgabcdawn12'
 
@@ -21,57 +22,59 @@ function tryDecrypt(text: string): any | null {
   }
 }
 
-type Env = { DB: D1Database }
-
-const suppliers = new Hono<{ Bindings: Env }>()
+const suppliers = new Hono<RouteEnv>()
 
 // --- 供应商 CRUD ---
 
 suppliers.get('/', async (c) => {
   const db = c.env.DB
-  const result = await db.prepare('SELECT * FROM suppliers ORDER BY created_at DESC').all()
+  const accountId = c.get('accountId')
+  const result = await db.prepare('SELECT * FROM suppliers WHERE account_id = ? ORDER BY created_at DESC').bind(accountId).all()
   return c.json(result.results)
 })
 
 suppliers.post('/', async (c) => {
   const { wechat_nickname, wechat_id, remark } = await c.req.json()
   const db = c.env.DB
+  const accountId = c.get('accountId')
 
   const wechatId = wechat_id || ''
   if (wechatId) {
-    const existing = await db.prepare('SELECT id FROM suppliers WHERE wechat_id = ?').bind(wechatId).first()
+    const existing = await db.prepare('SELECT id FROM suppliers WHERE account_id = ? AND wechat_id = ?').bind(accountId, wechatId).first()
     if (existing) {
       return c.json({ error: '该微信号已存在，请使用其他微信号' }, 400)
     }
   }
 
   const id = crypto.randomUUID()
-  await db.prepare('INSERT INTO suppliers (id, wechat_nickname, wechat_id, remark) VALUES (?, ?, ?, ?)')
-    .bind(id, wechat_nickname, wechatId, remark || '').run()
+  await db.prepare('INSERT INTO suppliers (id, account_id, wechat_nickname, wechat_id, remark) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, accountId, wechat_nickname, wechatId, remark || '').run()
   return c.json({ id, wechat_nickname, wechat_id: wechatId, remark })
 })
 
 suppliers.put('/:id', async (c) => {
   const { wechat_nickname, wechat_id, remark } = await c.req.json()
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const supplierId = c.req.param('id')
 
   const wechatId = wechat_id || ''
   if (wechatId) {
-    const existing = await db.prepare('SELECT id FROM suppliers WHERE wechat_id = ? AND id != ?').bind(wechatId, supplierId).first()
+    const existing = await db.prepare('SELECT id FROM suppliers WHERE account_id = ? AND wechat_id = ? AND id != ?').bind(accountId, wechatId, supplierId).first()
     if (existing) {
       return c.json({ error: '该微信号已存在，请使用其他微信号' }, 400)
     }
   }
 
-  await db.prepare('UPDATE suppliers SET wechat_nickname = ?, wechat_id = ?, remark = ?, updated_at = datetime("now") WHERE id = ?')
-    .bind(wechat_nickname, wechatId, remark || '', supplierId).run()
+  await db.prepare('UPDATE suppliers SET wechat_nickname = ?, wechat_id = ?, remark = ?, updated_at = datetime("now") WHERE id = ? AND account_id = ?')
+    .bind(wechat_nickname, wechatId, remark || '', supplierId, accountId).run()
   return c.json({ message: '更新成功' })
 })
 
 suppliers.delete('/:id', async (c) => {
   const db = c.env.DB
-  await db.prepare('DELETE FROM suppliers WHERE id = ?').bind(c.req.param('id')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('DELETE FROM suppliers WHERE id = ? AND account_id = ?').bind(c.req.param('id'), accountId).run()
   return c.json({ message: '删除成功' })
 })
 
@@ -230,6 +233,7 @@ suppliers.post('/parse-curl', async (c) => {
 
 suppliers.get('/all-products', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const search = c.req.query('search')?.trim() || ''
   const supplierId = c.req.query('supplier_id') || ''
   const productId = c.req.query('product_id') || ''
@@ -240,11 +244,11 @@ suppliers.get('/all-products', async (c) => {
            p.description AS product_description, p.sku AS product_sku,
            p.price AS product_price, s.wechat_nickname AS supplier_name
     FROM product_suppliers ps
-    JOIN products p ON ps.product_id = p.id
-    JOIN suppliers s ON ps.supplier_id = s.id
-    WHERE 1=1
+    JOIN products p ON ps.product_id = p.id AND p.account_id = ps.account_id
+    JOIN suppliers s ON ps.supplier_id = s.id AND s.account_id = ps.account_id
+    WHERE ps.account_id = ?
   `
-  const params: string[] = []
+  const params: string[] = [accountId]
 
   if (supplierId) {
     sql += ' AND ps.supplier_id = ?'
@@ -257,8 +261,8 @@ suppliers.get('/all-products', async (c) => {
   }
 
   if (labelId) {
-    sql += ' AND ps.product_id IN (SELECT product_id FROM product_label_relations WHERE label_id = ?)'
-    params.push(labelId)
+    sql += ' AND ps.product_id IN (SELECT product_id FROM product_label_relations WHERE account_id = ? AND label_id = ?)'
+    params.push(accountId, labelId)
   }
 
   if (search) {
@@ -270,9 +274,7 @@ suppliers.get('/all-products', async (c) => {
   sql += ' ORDER BY ps.created_at DESC'
 
   const stmt = db.prepare(sql)
-  const result = params.length > 0
-    ? await stmt.bind(...params).all()
-    : await stmt.all()
+  const result = await stmt.bind(...params).all()
   return c.json(result.results)
 })
 
@@ -282,17 +284,24 @@ suppliers.post('/link', async (c) => {
   const { product_id, supplier_id, price, note } = await c.req.json()
   const id = crypto.randomUUID()
   const db = c.env.DB
+  const accountId = c.get('accountId')
+  const product = await db.prepare('SELECT id FROM products WHERE id = ? AND account_id = ?').bind(product_id, accountId).first()
+  const supplier = await db.prepare('SELECT id FROM suppliers WHERE id = ? AND account_id = ?').bind(supplier_id, accountId).first()
+  if (!product || !supplier) {
+    return c.json({ error: '商品或供应商不存在' }, 400)
+  }
   const result = await db.prepare(`
-    INSERT INTO product_suppliers (id, product_id, supplier_id, price, note) VALUES (?, ?, ?, ?, ?)
+    INSERT INTO product_suppliers (id, account_id, product_id, supplier_id, price, note) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(product_id, supplier_id) DO UPDATE SET price = excluded.price, note = excluded.note, updated_at = datetime('now')
     RETURNING id, product_id, supplier_id, price, note
-  `).bind(id, product_id, supplier_id, price || '', note || '').first()
+  `).bind(id, accountId, product_id, supplier_id, price || '', note || '').first()
   return c.json(result)
 })
 
 // 批量给多个商品关联同一个供应商（复用上面的 upsert，幂等）
 suppliers.post('/link-batch', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const { product_ids, supplier_id, price, note } = await c.req.json<{
     product_ids: string[]
     supplier_id: string
@@ -310,12 +319,24 @@ suppliers.post('/link-batch', async (c) => {
     return c.json({ error: '请选择供应商' }, 400)
   }
 
+  const supplier = await db.prepare('SELECT id FROM suppliers WHERE id = ? AND account_id = ?').bind(supplier_id, accountId).first()
+  if (!supplier) {
+    return c.json({ error: '供应商不存在' }, 400)
+  }
+  const placeholders = product_ids.map(() => '?').join(',')
+  const productCount = await db.prepare(
+    `SELECT COUNT(*) as cnt FROM products WHERE account_id = ? AND id IN (${placeholders})`
+  ).bind(accountId, ...product_ids).first<{ cnt: number }>()
+  if ((productCount?.cnt || 0) !== product_ids.length) {
+    return c.json({ error: '部分商品不存在' }, 400)
+  }
+
   for (const product_id of product_ids) {
     const id = crypto.randomUUID()
     await db.prepare(`
-      INSERT INTO product_suppliers (id, product_id, supplier_id, price, note) VALUES (?, ?, ?, ?, ?)
+      INSERT INTO product_suppliers (id, account_id, product_id, supplier_id, price, note) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(product_id, supplier_id) DO UPDATE SET price = excluded.price, note = excluded.note, updated_at = datetime('now')
-    `).bind(id, product_id, supplier_id, price || '', note || '').run()
+    `).bind(id, accountId, product_id, supplier_id, price || '', note || '').run()
   }
 
   return c.json({ count: product_ids.length })
@@ -324,19 +345,23 @@ suppliers.post('/link-batch', async (c) => {
 suppliers.put('/link/:id', async (c) => {
   const { price, note, supplier_id } = await c.req.json()
   const db = c.env.DB
+  const accountId = c.get('accountId')
   if (supplier_id) {
-    await db.prepare('UPDATE product_suppliers SET supplier_id = ?, price = ?, note = ?, updated_at = datetime("now") WHERE id = ?')
-      .bind(supplier_id, price || '', note || '', c.req.param('id')).run()
+    const supplier = await db.prepare('SELECT id FROM suppliers WHERE id = ? AND account_id = ?').bind(supplier_id, accountId).first()
+    if (!supplier) return c.json({ error: '供应商不存在' }, 400)
+    await db.prepare('UPDATE product_suppliers SET supplier_id = ?, price = ?, note = ?, updated_at = datetime("now") WHERE id = ? AND account_id = ?')
+      .bind(supplier_id, price || '', note || '', c.req.param('id'), accountId).run()
   } else {
-    await db.prepare('UPDATE product_suppliers SET price = ?, note = ?, updated_at = datetime("now") WHERE id = ?')
-      .bind(price || '', note || '', c.req.param('id')).run()
+    await db.prepare('UPDATE product_suppliers SET price = ?, note = ?, updated_at = datetime("now") WHERE id = ? AND account_id = ?')
+      .bind(price || '', note || '', c.req.param('id'), accountId).run()
   }
   return c.json({ message: '更新成功' })
 })
 
 suppliers.delete('/link/:id', async (c) => {
   const db = c.env.DB
-  await db.prepare('DELETE FROM product_suppliers WHERE id = ?').bind(c.req.param('id')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('DELETE FROM product_suppliers WHERE id = ? AND account_id = ?').bind(c.req.param('id'), accountId).run()
   return c.json({ message: '删除成功' })
 })
 
@@ -344,15 +369,16 @@ suppliers.delete('/link/:id', async (c) => {
 
 suppliers.get('/:supplierId/purchases', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const result = await db.prepare(`
     SELECT pr.*, p.name AS product_name, p.image_url AS product_image,
            p.description AS product_description, p.sku AS product_sku
     FROM purchase_records pr
-    JOIN product_suppliers ps ON pr.product_supplier_id = ps.id
-    JOIN products p ON ps.product_id = p.id
-    WHERE ps.supplier_id = ?
+    JOIN product_suppliers ps ON pr.product_supplier_id = ps.id AND ps.account_id = pr.account_id
+    JOIN products p ON ps.product_id = p.id AND p.account_id = pr.account_id
+    WHERE pr.account_id = ? AND ps.supplier_id = ?
     ORDER BY pr.purchase_date DESC, pr.created_at DESC
-  `).bind(c.req.param('supplierId')).all()
+  `).bind(accountId, c.req.param('supplierId')).all()
   return c.json(result.results)
 })
 
@@ -360,22 +386,30 @@ suppliers.post('/:supplierId/purchases', async (c) => {
   const { product_supplier_id, price, quantity, purchase_date, note } = await c.req.json()
   const id = crypto.randomUUID()
   const db = c.env.DB
-  await db.prepare('INSERT INTO purchase_records (id, product_supplier_id, price, quantity, purchase_date, note) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(id, product_supplier_id, price, quantity || 1, purchase_date, note || '').run()
+  const accountId = c.get('accountId')
+  const link = await db.prepare('SELECT id FROM product_suppliers WHERE id = ? AND account_id = ? AND supplier_id = ?')
+    .bind(product_supplier_id, accountId, c.req.param('supplierId')).first()
+  if (!link) {
+    return c.json({ error: '商品-供应商关联不存在' }, 400)
+  }
+  await db.prepare('INSERT INTO purchase_records (id, account_id, product_supplier_id, price, quantity, purchase_date, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, accountId, product_supplier_id, price, quantity || 1, purchase_date, note || '').run()
   return c.json({ id, product_supplier_id, price, quantity, purchase_date, note })
 })
 
 suppliers.put('/:supplierId/purchases/:purchaseId', async (c) => {
   const { price, quantity, purchase_date, note } = await c.req.json()
   const db = c.env.DB
-  await db.prepare('UPDATE purchase_records SET price = ?, quantity = ?, purchase_date = ?, note = ? WHERE id = ?')
-    .bind(price, quantity || 1, purchase_date, note || '', c.req.param('purchaseId')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('UPDATE purchase_records SET price = ?, quantity = ?, purchase_date = ?, note = ? WHERE id = ? AND account_id = ?')
+    .bind(price, quantity || 1, purchase_date, note || '', c.req.param('purchaseId'), accountId).run()
   return c.json({ message: '更新成功' })
 })
 
 suppliers.delete('/:supplierId/purchases/:purchaseId', async (c) => {
   const db = c.env.DB
-  await db.prepare('DELETE FROM purchase_records WHERE id = ?').bind(c.req.param('purchaseId')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('DELETE FROM purchase_records WHERE id = ? AND account_id = ?').bind(c.req.param('purchaseId'), accountId).run()
   return c.json({ message: '删除成功' })
 })
 

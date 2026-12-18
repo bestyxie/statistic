@@ -51,12 +51,13 @@ export function extractPrice(description: string): string {
  * @param code 商品 code (sku)
  * @returns 价格字符串，获取失败返回空字符串
  */
-export async function fetchPriceFromApi(code: string): Promise<string> {
+export async function fetchPriceFromApi(code: string, creds?: { cookie?: string; equipUuid?: string }): Promise<string> {
   if (!code) return ''
+  if (!creds?.cookie || !creds.equipUuid) return ''
 
   try {
     const { queryProductDetail } = await import('../scripts/query-best-selling')
-    const result = await queryProductDetail(code)
+    const result = await queryProductDetail(code, { cookie: creds.cookie, equipUuid: creds.equipUuid })
     const price = result?.data?.product?.price
     if (price && Number(price) > 0) {
       return String(price)
@@ -75,12 +76,12 @@ export async function fetchPriceFromApi(code: string): Promise<string> {
  * @param code 商品 code (sku)，用于第三方接口查询
  * @returns 价格字符串
  */
-export async function extractPriceWithApi(description: string, code?: string): Promise<string> {
+export async function extractPriceWithApi(description: string, code?: string, creds?: { cookie?: string; equipUuid?: string }): Promise<string> {
   const fromDesc = extractPrice(description)
   if (fromDesc) return fromDesc
 
   if (code) {
-    return fetchPriceFromApi(code)
+    return fetchPriceFromApi(code, creds)
   }
 
   return ''
@@ -96,7 +97,7 @@ export async function extractPriceWithApi(description: string, code?: string): P
  * @param code 商品 code (sku)，用于第三方接口查询
  * @returns 价格字符串
  */
-export async function getPriceWithFallback(description: string, existingPrice?: string, code?: string): Promise<string> {
+export async function getPriceWithFallback(description: string, existingPrice?: string, code?: string, creds?: { cookie?: string; equipUuid?: string }): Promise<string> {
   try {
     if (existingPrice && existingPrice.trim() !== '') {
       return existingPrice.trim()
@@ -106,7 +107,7 @@ export async function getPriceWithFallback(description: string, existingPrice?: 
     if (fromDesc) return fromDesc
 
     if (code) {
-      return await fetchPriceFromApi(code)
+      return await fetchPriceFromApi(code, creds)
     }
   } catch {
     // 静默失败，返回已有价格或空字符串

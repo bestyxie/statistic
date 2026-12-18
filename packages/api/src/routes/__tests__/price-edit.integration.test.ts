@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import productsRoutes from '../products'
+import { fetchWithAccount } from './helpers'
 import { createInMemoryD1, type LocalD1 } from '../../local-db'
 
 // 契约见 docs/research/2026-12-16-yxcapp-product-edit-api.md：
@@ -12,7 +13,7 @@ function yxcJson(payload: Record<string, unknown>): Response {
 }
 
 async function callPrice(db: LocalD1, productId: string, price: unknown) {
-  return productsRoutes.fetch(new Request(`http://localhost/${productId}/price`, {
+  return fetchWithAccount(productsRoutes, new Request(`http://localhost/${productId}/price`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ price }),
   }), { DB: db })
 }

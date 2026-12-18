@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import transferRoutes from '../transfer'
+import { fetchWithAccount } from './helpers'
 import { createInMemoryD1, type LocalD1 } from '../../local-db'
 import { decryptToObject, encrypt } from '../../utils/crypto'
 
@@ -75,7 +76,7 @@ describe('GET /transfer/shops', () => {
     await db.prepare("INSERT INTO transfer_records (source_code, source_uid, price, status) VALUES ('c1', 'uid-a', 100, 'success')").run()
     await db.prepare("INSERT INTO transfer_records (source_code, source_uid, price, status) VALUES ('c2', 'uid-a', 100, 'failed_cleaned')").run()
 
-    const res = await transferRoutes.fetch(new Request('http://localhost/shops'), { DB: db })
+    const res = await fetchWithAccount(transferRoutes, new Request('http://localhost/shops'), { DB: db })
 
     expect(res.status).toBe(200)
     const body = await res.json() as { shops: { uid: string; transfer_count: number }[] }
@@ -84,7 +85,7 @@ describe('GET /transfer/shops', () => {
   })
 
   it('空列表返回空数组', async () => {
-    const res = await transferRoutes.fetch(new Request('http://localhost/shops'), { DB: db })
+    const res = await fetchWithAccount(transferRoutes, new Request('http://localhost/shops'), { DB: db })
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ shops: [] })
@@ -102,7 +103,7 @@ describe('DELETE /transfer/shops/:uid', () => {
     await db.prepare('INSERT INTO source_shops (uid, name) VALUES (?, ?)').bind('uid-a', '店A').run()
     await db.prepare("INSERT INTO transfer_records (source_code, source_uid, price, status) VALUES ('c1', 'uid-a', 100, 'success')").run()
 
-    const res = await transferRoutes.fetch(new Request('http://localhost/shops/uid-a', { method: 'DELETE' }), { DB: db })
+    const res = await fetchWithAccount(transferRoutes, new Request('http://localhost/shops/uid-a', { method: 'DELETE' }), { DB: db })
 
     expect(res.status).toBe(200)
     const shops = await db.prepare('SELECT COUNT(*) as cnt FROM source_shops').first<{ cnt: number }>()
@@ -127,7 +128,7 @@ describe('GET /transfer/source/list', () => {
   })
 
   const call = (query: string) =>
-    transferRoutes.fetch(new Request(`http://localhost/source/list${query}`), { DB: db })
+    fetchWithAccount(transferRoutes, new Request(`http://localhost/source/list${query}`), { DB: db })
 
   it('拉店铺信息 + 加密请求商品列表，店铺入库，条目带搬运标记', async () => {
     fetchMock.mockImplementation(async (url: string) => {
@@ -236,7 +237,7 @@ describe('GET /transfer/source/detail', () => {
       throw new Error('unexpected ' + url)
     })
 
-    const res = await transferRoutes.fetch(new Request('http://localhost/source/detail?code=1259736886'), { DB: db })
+    const res = await fetchWithAccount(transferRoutes, new Request('http://localhost/source/detail?code=1259736886'), { DB: db })
 
     expect(res.status).toBe(200)
     const body = await res.json() as { product: { code: string; pics: string[]; source_uid: string; transferred: boolean } }
@@ -254,7 +255,7 @@ describe('GET /transfer/source/detail', () => {
   it('详情失败返回 502', async () => {
     fetchMock.mockRejectedValue(new Error('network down'))
 
-    const res = await transferRoutes.fetch(new Request('http://localhost/source/detail?code=x'), { DB: db })
+    const res = await fetchWithAccount(transferRoutes, new Request('http://localhost/source/detail?code=x'), { DB: db })
 
     expect(res.status).toBe(502)
   })
@@ -280,7 +281,7 @@ describe('GET /transfer/labels', () => {
       throw new Error('unexpected ' + url)
     })
 
-    const res = await transferRoutes.fetch(new Request('http://localhost/labels'), { DB: db })
+    const res = await fetchWithAccount(transferRoutes, new Request('http://localhost/labels'), { DB: db })
 
     expect(res.status).toBe(200)
     const body = await res.json() as { labels: { label_id: string; label_name: string }[] }
@@ -290,7 +291,7 @@ describe('GET /transfer/labels', () => {
   it('上游失败返回 502', async () => {
     fetchMock.mockResolvedValue(jsonResp({ success: false, msg: '没有登录或登陆超时，请重新登录！', code: 'U1008' }))
 
-    const res = await transferRoutes.fetch(new Request('http://localhost/labels'), { DB: db })
+    const res = await fetchWithAccount(transferRoutes, new Request('http://localhost/labels'), { DB: db })
 
     expect(res.status).toBe(502)
     expect(await res.json()).toEqual({ error: '没有登录或登陆超时，请重新登录！' })
@@ -313,7 +314,7 @@ describe('POST /transfer', () => {
   })
 
   const call = (body: Record<string, unknown>) =>
-    transferRoutes.fetch(new Request('http://localhost/', {
+    fetchWithAccount(transferRoutes, new Request('http://localhost/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

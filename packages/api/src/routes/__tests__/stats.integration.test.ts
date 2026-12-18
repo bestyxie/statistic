@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import statsRoutes from '../stats'
+import { fetchWithAccount } from './helpers'
 import { createInMemoryD1, type LocalD1 } from '../../local-db'
 import type { LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem } from '@statistic/shared'
 
@@ -51,7 +52,7 @@ async function fetchLabelTrend(
   db: LocalD1,
   query: string,
 ): Promise<{ status: number; items: LabelTrendItem[] }> {
-  const res = await statsRoutes.fetch(
+  const res = await fetchWithAccount(statsRoutes, 
     new Request(`http://localhost/label-trend?${query}`),
     { DB: db },
   )
@@ -63,7 +64,7 @@ async function fetchLabelTxTrend(
   db: LocalD1,
   query: string,
 ): Promise<{ status: number; items: LabelTxTrendItem[] }> {
-  const res = await statsRoutes.fetch(
+  const res = await fetchWithAccount(statsRoutes, 
     new Request(`http://localhost/label-tx-trend?${query}`),
     { DB: db },
   )
@@ -198,7 +199,7 @@ async function fetchLabelProducts(
   db: LocalD1,
   query: string,
 ): Promise<{ status: number; items: LabelProductStat[] }> {
-  const res = await statsRoutes.fetch(
+  const res = await fetchWithAccount(statsRoutes, 
     new Request(`http://localhost/label-products?${query}`),
     { DB: db },
   )
@@ -263,7 +264,7 @@ async function fetchLabelSales(
   db: LocalD1,
   query: string,
 ): Promise<{ status: number; items: LabelSalesItem[] }> {
-  const res = await statsRoutes.fetch(
+  const res = await fetchWithAccount(statsRoutes, 
     new Request(`http://localhost/label-sales?${query}`),
     { DB: db },
   )
@@ -317,7 +318,7 @@ async function fetchLabelSalesProducts(
   db: LocalD1,
   query: string,
 ): Promise<{ status: number; items: LabelSalesProduct[] }> {
-  const res = await statsRoutes.fetch(
+  const res = await fetchWithAccount(statsRoutes, 
     new Request(`http://localhost/label-sales-products?${query}`),
     { DB: db },
   )
@@ -388,7 +389,7 @@ async function fetchProductRanking(
   db: LocalD1,
   query: string,
 ): Promise<{ status: number; items: ProductRankingItem[]; total: number }> {
-  const res = await statsRoutes.fetch(
+  const res = await fetchWithAccount(statsRoutes, 
     new Request(`http://localhost/product-ranking?${query}`),
     { DB: db },
   )
@@ -479,7 +480,7 @@ interface TxRow {
 }
 
 async function fetchTransactions(db: LocalD1, query: string): Promise<{ status: number; items: TxRow[]; total: number }> {
-  const res = await statsRoutes.fetch(new Request(`http://localhost/transactions?${query}`), { DB: db })
+  const res = await fetchWithAccount(statsRoutes, new Request(`http://localhost/transactions?${query}`), { DB: db })
   const body = await res.json() as { items?: TxRow[]; total?: number }
   return { status: res.status, items: body.items ?? [], total: body.total ?? 0 }
 }
@@ -513,7 +514,7 @@ describe('GET /stats/transactions', () => {
     await db.prepare("UPDATE transactions SET purchase_price = '6' WHERE id = 't-1'").run()
     // t-1 退 1 件、退款价 10 → 退款额 10
     await db.prepare("INSERT INTO refunds (id, transaction_id, price, quantity, date) VALUES (?, ?, ?, ?, ?)").bind('rf-1', 't-1', '10', 1, '2026-06-10').run()
-    const res = await statsRoutes.fetch(new Request('http://localhost/transactions'), { DB: db })
+    const res = await fetchWithAccount(statsRoutes, new Request('http://localhost/transactions'), { DB: db })
     const body = await res.json() as { summary: { total_quantity: number; total_amount: number; total_profit: number } }
     expect(body.summary.total_quantity).toBe(4) // 2 + 1 + 1（全部）
     expect(body.summary.total_amount).toBe(35) // 20 + 5 + 10（全部）
@@ -531,7 +532,7 @@ describe('POST /stats/transactions', () => {
   })
 
   it('creates a transaction with purchase_price', async () => {
-    const res = await statsRoutes.fetch(
+    const res = await fetchWithAccount(statsRoutes, 
       new Request('http://localhost/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -547,7 +548,7 @@ describe('POST /stats/transactions', () => {
   })
 
   it('returns 400 when a required field is missing', async () => {
-    const res = await statsRoutes.fetch(
+    const res = await fetchWithAccount(statsRoutes, 
       new Request('http://localhost/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -568,7 +569,7 @@ describe('PUT /stats/transactions/:id', () => {
   })
 
   it('updates price, quantity, date, note and purchase_price', async () => {
-    const res = await statsRoutes.fetch(
+    const res = await fetchWithAccount(statsRoutes, 
       new Request('http://localhost/transactions/t-1', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -587,7 +588,7 @@ describe('PUT /stats/transactions/:id', () => {
   })
 
   it('defaults quantity to 1 when omitted', async () => {
-    const res = await statsRoutes.fetch(
+    const res = await fetchWithAccount(statsRoutes, 
       new Request('http://localhost/transactions/t-1', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -601,7 +602,7 @@ describe('PUT /stats/transactions/:id', () => {
   })
 
   it('returns 400 when price is missing', async () => {
-    const res = await statsRoutes.fetch(
+    const res = await fetchWithAccount(statsRoutes, 
       new Request('http://localhost/transactions/t-1', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -613,7 +614,7 @@ describe('PUT /stats/transactions/:id', () => {
   })
 
   it('returns 400 when date is missing', async () => {
-    const res = await statsRoutes.fetch(
+    const res = await fetchWithAccount(statsRoutes, 
       new Request('http://localhost/transactions/t-1', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },

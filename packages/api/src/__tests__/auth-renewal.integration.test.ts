@@ -19,10 +19,13 @@ describe('JWT 滑动续期（中间件）', () => {
   beforeEach(async () => {
     db = await createInMemoryD1()
     await db.prepare('INSERT INTO shops (id, name) VALUES (?, ?)').bind('shop-1', 'Shop 1').run()
+    await db.prepare(
+      "INSERT INTO admin_users (id, account_id, username, password_hash, is_super_admin) VALUES ('user-1', 'default', 'admin', 'hash', 1)"
+    ).run()
   })
 
   it('新签发的 token（剩余超过一半有效期）不续期', async () => {
-    const token = await signJWT({ sub: 'user-1', exp: Math.floor(Date.now() / 1000) + TTL }, SECRET)
+    const token = await signJWT({ sub: 'user-1', account_id: 'default', exp: Math.floor(Date.now() / 1000) + TTL }, SECRET)
 
     const res = await call('/api/shops', token)
     expect(res.status).toBe(200)
@@ -31,7 +34,7 @@ describe('JWT 滑动续期（中间件）', () => {
 
   it('剩余有效期不足一半时在响应头下发新 token：同 sub、重新计满 7 天、旧 token 仍有效', async () => {
     const now = Math.floor(Date.now() / 1000)
-    const aging = await signJWT({ sub: 'user-1', exp: now + 3600 }, SECRET)
+    const aging = await signJWT({ sub: 'user-1', account_id: 'default', exp: now + 3600 }, SECRET)
 
     const res = await call('/api/shops', aging)
     expect(res.status).toBe(200)
@@ -40,6 +43,7 @@ describe('JWT 滑动续期（中间件）', () => {
 
     const payload = await verifyJWT(renewed as string, SECRET)
     expect(payload.sub).toBe('user-1')
+    expect(payload.account_id).toBe('default')
     expect(payload.exp).toBeGreaterThanOrEqual(now + TTL - 5)
 
     // 旧 token 未被作废，仍能正常访问
@@ -47,7 +51,7 @@ describe('JWT 滑动续期（中间件）', () => {
   })
 
   it('过期 token 与缺失 token 返回 401 且不续期', async () => {
-    const expired = await signJWT({ sub: 'user-1', exp: Math.floor(Date.now() / 1000) - 1 }, SECRET)
+    const expired = await signJWT({ sub: 'user-1', account_id: 'default', exp: Math.floor(Date.now() / 1000) - 1 }, SECRET)
     expect((await call('/api/shops', expired)).status).toBe(401)
     expect((await call('/api/shops')).status).toBe(401)
   })

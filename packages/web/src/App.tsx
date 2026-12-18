@@ -19,6 +19,8 @@ import DesktopLabelTrend from './pages/label-trend/DesktopLabelTrend'
 import DailyProducts from './pages/daily-products'
 import Album from './pages/album'
 import Transfer from './pages/transfer'
+import Accounts from './pages/accounts'
+import Settings from './pages/settings'
 
 // Mobile pages
 import MobileDashboard from './pages/dashboard/MobileDashboard'
@@ -32,15 +34,19 @@ import MobileSuppliers from './pages/suppliers/MobileSuppliers'
 import MobileProducts from './pages/products/MobileProducts'
 import MobileLabelTrend from './pages/label-trend/MobileLabelTrend'
 
-import { setNavigateToLogin } from './lib/api'
+import { api, setNavigateToLogin, type MeResponse } from './lib/api'
 
 function AppContent() {
   const navigate = useNavigate()
   const [isLoggedIn, setIsLoggedIn] = useState(!!localStorage.getItem('token'))
   const [checking, setChecking] = useState(true)
+  const [me, setMe] = useState<MeResponse | null>(null)
+  const [meLoaded, setMeLoaded] = useState(false)
 
   useEffect(() => {
     setNavigateToLogin(() => {
+      setMe(null)
+      setMeLoaded(false)
       setIsLoggedIn(false)
       navigate('/login', { replace: true })
     })
@@ -76,6 +82,16 @@ function AppContent() {
     setChecking(false)
   }, [])
 
+  useEffect(() => {
+    if (!isLoggedIn) return
+    let cancelled = false
+    api.getMe()
+      .then((res) => { if (!cancelled) setMe(res) })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setMeLoaded(true) })
+    return () => { cancelled = true }
+  }, [isLoggedIn])
+
   if (checking) return <div className="flex items-center justify-center h-screen">加载中...</div>
 
   if (!isLoggedIn) {
@@ -88,7 +104,7 @@ function AppContent() {
   }
 
   return (
-    <Layout onLogout={() => { localStorage.removeItem('token'); setIsLoggedIn(false) }}>
+    <Layout isSuperAdmin={!!me?.user.is_super_admin} onLogout={() => { localStorage.removeItem('token'); setMe(null); setMeLoaded(false); setIsLoggedIn(false) }}>
       <Routes>
         <Route path="/" element={<ResponsivePage desktop={<DesktopDashboard />} mobile={<MobileDashboard />} />} />
         <Route path="/shops" element={<ResponsivePage desktop={<DesktopShops />} mobile={<MobileShops />} />} />
@@ -103,6 +119,11 @@ function AppContent() {
         <Route path="/suppliers" element={<ResponsivePage desktop={<DesktopSuppliers />} mobile={<MobileSuppliers />} />} />
         <Route path="/data-entry" element={<ResponsivePage desktop={<DesktopDataEntry />} mobile={<MobileDataEntry />} />} />
         <Route path="/stats" element={<ResponsivePage desktop={<DesktopStats />} mobile={<MobileStats />} />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route
+          path="/accounts"
+          element={!meLoaded ? <div className="text-center py-12 text-gray-400">加载中...</div> : me?.user.is_super_admin ? <Accounts /> : <Navigate to="/" replace />}
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>

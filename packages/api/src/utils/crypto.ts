@@ -38,7 +38,13 @@ export const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60
 /** 滑动续期阈值（秒）：剩余有效期不足一半时下发新 token */
 export const RENEWAL_THRESHOLD_SECONDS = TOKEN_TTL_SECONDS / 2
 
-export async function signJWT(payload: { sub: string; exp: number }, secret: string): Promise<string> {
+export interface JWTPayload {
+  sub: string
+  account_id: string
+  exp: number
+}
+
+export async function signJWT(payload: JWTPayload, secret: string): Promise<string> {
   const encoder = new TextEncoder()
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=/g, '')
   const payloadB64 = btoa(JSON.stringify(payload)).replace(/=/g, '')
@@ -49,7 +55,7 @@ export async function signJWT(payload: { sub: string; exp: number }, secret: str
   return `${header}.${payloadB64}.${sigB64}`
 }
 
-export async function verifyJWT(token: string, secret: string): Promise<{ sub: string; exp: number }> {
+export async function verifyJWT(token: string, secret: string): Promise<JWTPayload> {
   const parts = token.split('.')
   if (parts.length !== 3) throw new Error('Invalid token')
 

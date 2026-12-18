@@ -1,22 +1,14 @@
 import { Hono } from 'hono'
 import { getPriceWithFallback } from '../utils/price'
+import { buildYxcappHeaders } from '../utils/yxcapp'
+import { getAliyizhanCredentials, getYxcappCredentials } from '../utils/credentials'
+import type { RouteEnv } from '../utils/account'
 import type { DailyProduct, DailyProductsResult, PriceCompareItem, PriceCompareResult } from '@statistic/shared'
 
-type Env = { DB: D1Database }
-
-const products = new Hono<{ Bindings: Env }>()
+const products = new Hono<RouteEnv>()
 
 // --- 当日刷新商品列表（上游按 label / 关键词 / 日期查询）---
 const DAILY_PRODUCTS_API = 'https://yxcapp.cn/personProduct/getPersonProductByLabelAndKeyword.action'
-const DAILY_PRODUCTS_HOLDER = '79fdffdf554a48559b505e136a79d090'
-const DAILY_PRODUCTS_HEADERS: Record<string, string> = {
-  'Accept': 'application/json, text/plain, */*',
-  'Content-Type': 'application/json;charset=UTF-8',
-  'Origin': 'https://pc.yxcapp.cn',
-  'Referer': 'https://pc.yxcapp.cn/',
-  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
-  'Cookie': 'SameSite=None; JSESSIONID=aa07b801-7111-4770-9939-64ce88359c6d; SameSite=None',
-}
 
 interface ExternalDailyProductRow {
   id: string
@@ -40,6 +32,7 @@ interface ExternalDailyProductsResponse {
 
 products.post('/daily', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const body = await c.req.json<{
     label_id?: string
     keyword?: string
@@ -56,27 +49,32 @@ products.post('/daily', async (c) => {
   const requestedShopId = body.shop_id?.trim() || ''
 
   const shop = requestedShopId
-    ? await db.prepare('SELECT id FROM shops WHERE id = ?').bind(requestedShopId).first<{ id: string }>()
-    : await db.prepare('SELECT id FROM shops ORDER BY created_at LIMIT 1').first<{ id: string }>()
+    ? await db.prepare('SELECT id FROM shops WHERE id = ? AND account_id = ?').bind(requestedShopId, accountId).first<{ id: string }>()
+    : await db.prepare('SELECT id FROM shops WHERE account_id = ? ORDER BY created_at LIMIT 1').bind(accountId).first<{ id: string }>()
   if (!shop) {
     return c.json({ error: '请先创建店铺' }, 400)
   }
 
   const labelExists = labelId
-    ? await db.prepare('SELECT label_id FROM product_labels WHERE label_id = ?').bind(labelId).first()
+    ? await db.prepare('SELECT label_id FROM product_labels WHERE account_id = ? AND label_id = ?').bind(accountId, labelId).first()
     : null
+
+  const creds = await getYxcappCredentials(db, accountId)
+  if (!creds.holder || !creds.cookie) {
+    return c.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, 400)
+  }
 
   let json: ExternalDailyProductsResponse
   try {
     const resp = await fetch(DAILY_PRODUCTS_API, {
       method: 'POST',
-      headers: DAILY_PRODUCTS_HEADERS,
+      headers: buildYxcappHeaders(creds.cookie),
       body: JSON.stringify({
         pageSize,
         uid: '',
         labelId: labelId ? [labelId] : [],
         endTime: date,
-        holder: DAILY_PRODUCTS_HOLDER,
+        holder: creds.holder,
         code: '',
         keyword,
         type: 0,
@@ -123,26 +121,26 @@ products.post('/daily', async (c) => {
     const name = item.title || item.description || item.code
     const price = item.price === null ? '' : String(item.price)
     await db.prepare(
-      `INSERT INTO products (id, shop_id, name, image_url, description, sku, price)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO products (id, account_id, shop_id, name, image_url, description, sku, price)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(shop_id, sku) DO UPDATE SET
          name = excluded.name,
          image_url = excluded.image_url,
          description = excluded.description,
          price = excluded.price,
          updated_at = datetime('now')`
-    ).bind(crypto.randomUUID(), shop.id, name, item.imageUrl, item.description, item.code, price).run()
+    ).bind(crypto.randomUUID(), accountId, shop.id, name, item.imageUrl, item.description, item.code, price).run()
     imported++
 
-    const product = await db.prepare('SELECT id FROM products WHERE shop_id = ? AND sku = ?')
-      .bind(shop.id, item.code).first<{ id: string }>()
+    const product = await db.prepare('SELECT id FROM products WHERE account_id = ? AND shop_id = ? AND sku = ?')
+      .bind(accountId, shop.id, item.code).first<{ id: string }>()
     item.product_id = product?.id || ''
     item.shop_id = shop.id
 
     if (labelExists && product) {
       await db.prepare(
-        'INSERT OR IGNORE INTO product_label_relations (id, product_id, label_id) VALUES (?, ?, ?)'
-      ).bind(crypto.randomUUID(), product.id, labelId).run()
+        'INSERT OR IGNORE INTO product_label_relations (id, account_id, product_id, label_id) VALUES (?, ?, ?, ?)'
+      ).bind(crypto.randomUUID(), accountId, product.id, labelId).run()
     }
   }
 
@@ -172,33 +170,35 @@ products.get('/', async (c) => {
   const offset = (page - 1) * pageSize
   const labelId = c.req.query('label_id')
   const db = c.env.DB
+  const accountId = c.get('accountId')
 
   const statsDate = dateFilter || new Date(Date.now() - 86400000).toISOString().slice(0, 10)
 
-  const conditions: string[] = []
-  const countParams: string[] = []
+  const conditions: string[] = ['p.account_id = ?']
+  const countParams: string[] = [accountId]
 
   if (shopId) {
     conditions.push('p.shop_id = ?')
     countParams.push(shopId)
   }
   if (dateFilter) {
-    conditions.push('p.id IN (SELECT product_id FROM product_visitor_relations WHERE date = ?)')
-    countParams.push(dateFilter)
+    conditions.push('p.id IN (SELECT product_id FROM product_visitor_relations WHERE date = ? AND account_id = ?)')
+    countParams.push(dateFilter, accountId)
   }
   if (search) {
     conditions.push('p.description LIKE ?')
     countParams.push(`%${search}%`)
   }
   if (labelId) {
-    conditions.push('p.id IN (SELECT product_id FROM product_label_relations WHERE label_id = ?)')
-    countParams.push(labelId)
+    conditions.push('p.id IN (SELECT product_id FROM product_label_relations WHERE label_id = ? AND account_id = ?)')
+    countParams.push(labelId, accountId)
   }
   if (c.req.query('no_label') === '1') {
-    conditions.push("p.id NOT IN (SELECT product_id FROM product_label_relations WHERE label_id != '__NONE__')")
+    conditions.push("p.id NOT IN (SELECT product_id FROM product_label_relations WHERE label_id != '__NONE__' AND account_id = ?)")
+    countParams.push(accountId)
   }
 
-  const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''
+  const where = ` WHERE ${conditions.join(' AND ')}`
 
   const countResult = await db.prepare(`SELECT COUNT(*) as total FROM products p${where}`).bind(...countParams).first()
   const total = (countResult?.total as number) || 0
@@ -215,12 +215,12 @@ products.get('/', async (c) => {
   const dataParams = [statsDate, ...countParams]
   const query = `SELECT p.*, s.name as shop_name, COALESCE(ps.viewer_count, 0) as yesterday_visitors,
     COALESCE(SUM(t.quantity), 0) as transaction_count,
-    (SELECT pn.content FROM product_notes pn WHERE pn.product_id = p.id ORDER BY pn.created_at DESC LIMIT 1) as latest_note_content,
-    (SELECT pn.created_at FROM product_notes pn WHERE pn.product_id = p.id ORDER BY pn.created_at DESC LIMIT 1) as latest_note_at
+    (SELECT pn.content FROM product_notes pn WHERE pn.product_id = p.id AND pn.account_id = p.account_id ORDER BY pn.created_at DESC LIMIT 1) as latest_note_content,
+    (SELECT pn.created_at FROM product_notes pn WHERE pn.product_id = p.id AND pn.account_id = p.account_id ORDER BY pn.created_at DESC LIMIT 1) as latest_note_at
     FROM products p
-    JOIN shops s ON p.shop_id = s.id
-    LEFT JOIN daily_product_stats ps ON ps.product_id = p.id AND ps.date = ?
-    LEFT JOIN transactions t ON t.product_id = p.id
+    JOIN shops s ON p.shop_id = s.id AND s.account_id = p.account_id
+    LEFT JOIN daily_product_stats ps ON ps.product_id = p.id AND ps.date = ? AND ps.account_id = p.account_id
+    LEFT JOIN transactions t ON t.product_id = p.id AND t.account_id = p.account_id
     ${where}
     GROUP BY p.id
     ORDER BY ${sortColumn} ${orderClause}
@@ -233,40 +233,50 @@ products.get('/', async (c) => {
 products.post('/', async (c) => {
   const { shop_id, name, image_url, description, sku, price } = await c.req.json()
   const db = c.env.DB
-  const finalPrice = await getPriceWithFallback(description || '', price, sku)
+  const accountId = c.get('accountId')
+  const shop = await db.prepare('SELECT id FROM shops WHERE id = ? AND account_id = ?').bind(shop_id, accountId).first()
+  if (!shop) {
+    return c.json({ error: '店铺不存在' }, 400)
+  }
+  const aliCreds = await getAliyizhanCredentials(db, accountId)
+  const finalPrice = await getPriceWithFallback(description || '', price, sku, aliCreds)
   // 检查是否已存在相同 shop_id + sku 的商品
-  const existing = await db.prepare('SELECT id FROM products WHERE shop_id = ? AND sku = ?')
-    .bind(shop_id, sku || '').first<{ id: string }>()
+  const existing = await db.prepare('SELECT id FROM products WHERE account_id = ? AND shop_id = ? AND sku = ?')
+    .bind(accountId, shop_id, sku || '').first<{ id: string }>()
   if (existing) {
     // 已存在则更新并返回已有 ID
-    await db.prepare('UPDATE products SET name = ?, image_url = ?, description = ?, price = ?, updated_at = datetime("now") WHERE id = ?')
-      .bind(name, image_url || '', description || '', finalPrice, existing.id).run()
+    await db.prepare('UPDATE products SET name = ?, image_url = ?, description = ?, price = ?, updated_at = datetime("now") WHERE id = ? AND account_id = ?')
+      .bind(name, image_url || '', description || '', finalPrice, existing.id, accountId).run()
     return c.json({ id: existing.id, shop_id, name, image_url, description, sku, price: finalPrice })
   }
   const id = crypto.randomUUID()
-  await db.prepare('INSERT INTO products (id, shop_id, name, image_url, description, sku, price) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, shop_id, name, image_url || '', description || '', sku || '', finalPrice).run()
+  await db.prepare('INSERT INTO products (id, account_id, shop_id, name, image_url, description, sku, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, accountId, shop_id, name, image_url || '', description || '', sku || '', finalPrice).run()
   return c.json({ id, shop_id, name, image_url, description, sku, price: finalPrice })
 })
 
 products.put('/:id', async (c) => {
   const { name, image_url, description, sku, price } = await c.req.json()
   const db = c.env.DB
-  const finalPrice = await getPriceWithFallback(description || '', price, sku)
-  await db.prepare('UPDATE products SET name = ?, image_url = ?, description = ?, sku = ?, price = ?, updated_at = datetime("now") WHERE id = ?')
-    .bind(name, image_url || '', description || '', sku || '', finalPrice, c.req.param('id')).run()
+  const accountId = c.get('accountId')
+  const aliCreds = await getAliyizhanCredentials(db, accountId)
+  const finalPrice = await getPriceWithFallback(description || '', price, sku, aliCreds)
+  await db.prepare('UPDATE products SET name = ?, image_url = ?, description = ?, sku = ?, price = ?, updated_at = datetime("now") WHERE id = ? AND account_id = ?')
+    .bind(name, image_url || '', description || '', sku || '', finalPrice, c.req.param('id'), accountId).run()
   return c.json({ message: '更新成功' })
 })
 
 products.delete('/:id', async (c) => {
   const db = c.env.DB
-  await db.prepare('DELETE FROM products WHERE id = ?').bind(c.req.param('id')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('DELETE FROM products WHERE id = ? AND account_id = ?').bind(c.req.param('id'), accountId).run()
   return c.json({ message: '删除成功' })
 })
 
 // --- Refresh products via third-party API ---
 products.post('/refresh', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const { product_ids } = await c.req.json<{ product_ids: string[] }>()
 
   if (!product_ids?.length) {
@@ -276,8 +286,8 @@ products.post('/refresh', async (c) => {
   // 每日刷新数不超过100
   const today = new Date().toISOString().slice(0, 10)
   const todayRefreshed = await db.prepare(
-    `SELECT COUNT(*) as cnt FROM products WHERE refreshed_at >= ? AND refreshed_at < ?`
-  ).bind(today, today + 'T23:59:59').first<{ cnt: number }>()
+    `SELECT COUNT(*) as cnt FROM products WHERE refreshed_at >= ? AND refreshed_at < ? AND account_id = ?`
+  ).bind(today, today + 'T23:59:59', accountId).first<{ cnt: number }>()
   if ((todayRefreshed?.cnt || 0) + product_ids.length > 100) {
     return c.json({ error: `每日刷新数量已达上限（今日已刷新 ${todayRefreshed?.cnt || 0} 个，上限 100）` }, 400)
   }
@@ -285,8 +295,8 @@ products.post('/refresh', async (c) => {
   // 查询商品的 image_url
   const placeholders = product_ids.map(() => '?').join(',')
   const productsData = await db.prepare(
-    `SELECT id, image_url FROM products WHERE id IN (${placeholders})`
-  ).bind(...product_ids).all()
+    `SELECT id, image_url FROM products WHERE id IN (${placeholders}) AND account_id = ?`
+  ).bind(...product_ids, accountId).all()
 
   // 从 image_url 提取 id：倒数第二个路径段
   const extractId = (url: string): string | null => {
@@ -308,17 +318,14 @@ products.post('/refresh', async (c) => {
   }
 
   // 调用第三方接口
+  const creds = await getYxcappCredentials(db, accountId)
+  if (!creds.cookie) {
+    return c.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, 400)
+  }
   try {
     const resp = await fetch('https://yxcapp.cn/personProduct/V3/stickArrayPersonProduct.action', {
       method: 'POST',
-      headers: {
-        'Accept': 'application/json, text/plain, */*',
-        'Content-Type': 'application/json;charset=UTF-8',
-        'Origin': 'https://pc.yxcapp.cn',
-        'Referer': 'https://pc.yxcapp.cn/',
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36',
-        'Cookie': 'JSESSIONID=dbb7b807-a2f0-48f4-a92b-9b54736fdcc6',
-      },
+      headers: buildYxcappHeaders(creds.cookie),
       body: JSON.stringify(ids),
     })
 
@@ -332,7 +339,7 @@ products.post('/refresh', async (c) => {
   // 更新 refreshed_at
   const now = new Date().toISOString()
   for (const p of productsData.results as { id: string }[]) {
-    await db.prepare('UPDATE products SET refreshed_at = ? WHERE id = ?').bind(now, p.id).run()
+    await db.prepare('UPDATE products SET refreshed_at = ? WHERE id = ? AND account_id = ?').bind(now, p.id, accountId).run()
   }
 
   return c.json({ success: true, count: ids.length, refreshed_at: now })
@@ -341,37 +348,40 @@ products.post('/refresh', async (c) => {
 // --- 商品备注（一个商品可有多条）---
 products.get('/:id/notes', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const result = await db.prepare(
-    `SELECT id, product_id, content, created_at FROM product_notes WHERE product_id = ? ORDER BY created_at DESC`
-  ).bind(c.req.param('id')).all()
+    `SELECT id, product_id, content, created_at FROM product_notes WHERE product_id = ? AND account_id = ? ORDER BY created_at DESC`
+  ).bind(c.req.param('id'), accountId).all()
   return c.json(result.results)
 })
 
 products.post('/:id/notes', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const productId = c.req.param('id')
   const { content } = await c.req.json<{ content: string }>()
   if (!content || !content.trim()) {
     return c.json({ error: '备注内容不能为空' }, 400)
   }
-  const product = await db.prepare('SELECT id FROM products WHERE id = ?').bind(productId).first()
+  const product = await db.prepare('SELECT id FROM products WHERE id = ? AND account_id = ?').bind(productId, accountId).first()
   if (!product) {
     return c.json({ error: '商品不存在' }, 404)
   }
   const id = crypto.randomUUID()
   await db.prepare(
-    'INSERT INTO product_notes (id, product_id, content) VALUES (?, ?, ?)'
-  ).bind(id, productId, content.trim()).run()
+    'INSERT INTO product_notes (id, account_id, product_id, content) VALUES (?, ?, ?, ?)'
+  ).bind(id, accountId, productId, content.trim()).run()
   const row = await db.prepare(
-    'SELECT id, product_id, content, created_at FROM product_notes WHERE id = ?'
-  ).bind(id).first()
+    'SELECT id, product_id, content, created_at FROM product_notes WHERE id = ? AND account_id = ?'
+  ).bind(id, accountId).first()
   return c.json(row)
 })
 
 products.delete('/:id/notes/:noteId', async (c) => {
   const db = c.env.DB
-  await db.prepare('DELETE FROM product_notes WHERE id = ? AND product_id = ?')
-    .bind(c.req.param('noteId'), c.req.param('id')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('DELETE FROM product_notes WHERE id = ? AND product_id = ? AND account_id = ?')
+    .bind(c.req.param('noteId'), c.req.param('id'), accountId).run()
   return c.json({ message: '删除成功' })
 })
 
@@ -446,8 +456,9 @@ async function gxhySearchByImage(imageUrl: string): Promise<PriceCompareItem[]> 
 
 products.post('/:id/price-compare', async (c) => {
   const db = c.env.DB
-  const product = await db.prepare('SELECT image_url, price FROM products WHERE id = ?')
-    .bind(c.req.param('id')).first<{ image_url: string | null; price: string | null }>()
+  const accountId = c.get('accountId')
+  const product = await db.prepare('SELECT image_url, price FROM products WHERE id = ? AND account_id = ?')
+    .bind(c.req.param('id'), accountId).first<{ image_url: string | null; price: string | null }>()
   if (!product || !product.image_url) {
     return c.json({ error: '该商品没有封面图，无法比价' }, 400)
   }
@@ -502,16 +513,22 @@ products.post('/:id/price', async (c) => {
     return c.json({ error: '价格必须是正数' }, 400)
   }
 
-  const product = await db.prepare('SELECT sku FROM products WHERE id = ?')
-    .bind(c.req.param('id')).first<{ sku: string }>()
+  const product = await db.prepare('SELECT sku FROM products WHERE id = ? AND account_id = ?')
+    .bind(c.req.param('id'), c.get('accountId')).first<{ sku: string }>()
   if (!product) return c.json({ error: '商品不存在' }, 404)
   if (!product.sku) return c.json({ error: '该商品没有源站编码，无法改价' }, 400)
+
+  const creds = await getYxcappCredentials(db, c.get('accountId'))
+  if (!creds.cookie) {
+    return c.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, 400)
+  }
+  const headers = buildYxcappHeaders(creds.cookie)
 
   try {
     // 第一跳：按 sku 点查源站商品，拿 pid 与原规格（多规格保形）
     const detailResp = await fetch(YXC_PRODUCT_API, {
       method: 'POST',
-      headers: DAILY_PRODUCTS_HEADERS,
+      headers,
       body: JSON.stringify({ code: product.sku }),
     })
     const detail = await detailResp.json<YxcPriceEnvelope>()
@@ -525,7 +542,7 @@ products.post('/:id/price', async (c) => {
       : [{ specName: '默认规格', specGoodsPrice: price, specGoodsStorage: 99 }]
     const updateResp = await fetch(YXC_UPDATE_PRICE_API, {
       method: 'POST',
-      headers: DAILY_PRODUCTS_HEADERS,
+      headers,
       body: JSON.stringify({ id: detail.data.id, code: product.sku, price, gVos }),
     })
     const update = await updateResp.json<YxcPriceEnvelope>()
@@ -537,8 +554,8 @@ products.post('/:id/price', async (c) => {
   }
 
   // 源站已生效，本地镜像同步
-  await db.prepare("UPDATE products SET price = ?, updated_at = datetime('now') WHERE id = ?")
-    .bind(String(price), c.req.param('id')).run()
+  await db.prepare("UPDATE products SET price = ?, updated_at = datetime('now') WHERE id = ? AND account_id = ?")
+    .bind(String(price), c.req.param('id'), c.get('accountId')).run()
   return c.json({ price })
 })
 

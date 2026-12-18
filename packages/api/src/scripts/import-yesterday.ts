@@ -4,6 +4,7 @@
  * 用法: npx tsx src/scripts/import-yesterday.ts
  */
 import { queryBestSelling, queryProductVisitors } from './query-best-selling'
+import { fetchAliyizhanCredentials } from './fetch-credentials'
 import { getBeijingYesterday } from './date-utils'
 
 const API_BASE = 'http://localhost:3001/api'
@@ -15,29 +16,7 @@ async function main() {
   console.log(`日期: ${yesterday}`)
   console.log(`店铺: ${SHOP_ID}\n`)
 
-  // 1. 抓取数据
-  console.log('正在从 gxhy1688.com 抓取数据...')
-
-  const result = await queryBestSelling({ pageIndex: 10, pageSize: 30 })
-  const allItems: any[] = result?.data?.vroList ?? []
-
-  if (allItems.length === 0) {
-    console.log('没有抓取到数据，可能 cookie 已过期或接口不可用')
-    process.exit(1)
-  }
-
-  console.log(`  获取到 ${allItems.length} 个商品\n`)
-
-  // 2. 构造数据
-  const payload = {
-    encrypt: false,
-    code: null,
-    msg: null,
-    data: { vroList: allItems },
-    success: true,
-  }
-
-  // 3. 登录获取 token
+  // 1. 登录获取 token
   console.log('正在登录...')
   const username = process.env.ADMIN_USER || 'admin'
   const password = process.env.ADMIN_PASS || 'admin123'
@@ -57,6 +36,33 @@ async function main() {
 
   const token = loginData.token
   console.log('登录成功\n')
+  const aliyizhanCreds = await fetchAliyizhanCredentials(API_BASE, token)
+  if (!aliyizhanCreds) {
+    console.log('未配置 ali yizhan 凭证，请先在系统「凭证设置」页面配置')
+    process.exit(1)
+  }
+
+  // 2. 抓取数据
+  console.log('正在从 gxhy1688.com 抓取数据...')
+
+  const result = await queryBestSelling({ pageIndex: 10, pageSize: 30 }, aliyizhanCreds)
+  const allItems: any[] = result?.data?.vroList ?? []
+
+  if (allItems.length === 0) {
+    console.log('没有抓取到数据，可能 cookie 已过期或接口不可用')
+    process.exit(1)
+  }
+
+  console.log(`  获取到 ${allItems.length} 个商品\n`)
+
+  // 3. 构造数据
+  const payload = {
+    encrypt: false,
+    code: null,
+    msg: null,
+    data: { vroList: allItems },
+    success: true,
+  }
 
   // 4. 导入数据
   console.log('正在导入数据...')
@@ -91,7 +97,7 @@ async function main() {
     if (!code) continue
 
     try {
-      const visitorResult = await queryProductVisitors({ visitorValue: code })
+      const visitorResult = await queryProductVisitors({ visitorValue: code }, aliyizhanCreds)
       const visitors: any[] = visitorResult?.data ?? []
 
       if (visitors.length === 0) continue

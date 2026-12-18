@@ -2,10 +2,10 @@ import { Hono } from 'hono'
 import type { ExternalData, ExternalVisitor, ExternalCustomerVisitor, ExternalVisitorRecord, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem } from '@statistic/shared'
 import { extractPrice, extractPriceWithApi } from '../utils/price'
 import { syncProductLabel } from '../utils/label'
+import { getAliyizhanCredentials, getYxcappCredentials } from '../utils/credentials'
+import type { RouteEnv } from '../utils/account'
 
-type Env = { DB: D1Database }
-
-const stats = new Hono<{ Bindings: Env }>()
+const stats = new Hono<RouteEnv>()
 
 // --- Import plaintext JSON ---
 stats.post('/import', async (c) => {
@@ -26,35 +26,37 @@ stats.post('/import', async (c) => {
   const parsed = data
 
   const db = c.env.DB
+  const accountId = c.get('accountId')
 
-  const shop = await db.prepare('SELECT id FROM shops WHERE id = ?').bind(shop_id).first()
+  const shop = await db.prepare('SELECT id FROM shops WHERE id = ? AND account_id = ?').bind(shop_id, accountId).first()
   if (!shop) {
     return c.json({ error: '店铺不存在' }, 400)
   }
 
   const totalVisitors = parsed.data.vroList.reduce((sum, item) => sum + (item.productVisitorNum || 0), 0)
+  const yxcCreds = await getYxcappCredentials(db, accountId)
 
   // Upsert shop stats
   await db.prepare(
-    'INSERT INTO daily_shop_stats (id, shop_id, date, visitor_count) VALUES (?, ?, ?, ?) ON CONFLICT(shop_id, date) DO UPDATE SET visitor_count = ?'
-  ).bind(crypto.randomUUID(), shop_id, date, totalVisitors, totalVisitors).run()
+    'INSERT INTO daily_shop_stats (id, account_id, shop_id, date, visitor_count) VALUES (?, ?, ?, ?, ?) ON CONFLICT(shop_id, date) DO UPDATE SET visitor_count = ?'
+  ).bind(crypto.randomUUID(), accountId, shop_id, date, totalVisitors, totalVisitors).run()
 
   // Upsert each product
   for (const item of parsed.data.vroList) {
     const price = extractPrice(item.description || '')
     await db.prepare(
-      `INSERT INTO products (id, shop_id, name, image_url, description, sku, price) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO products (id, account_id, shop_id, name, image_url, description, sku, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(shop_id, sku) DO UPDATE SET image_url = COALESCE(?, image_url), description = COALESCE(?, description), price = COALESCE(?, price), updated_at = datetime("now")`
-    ).bind(crypto.randomUUID(), shop_id, item.code, item.picUrl || '', item.description || '', item.code, price, item.picUrl || null, item.description || null, price || null).run()
+    ).bind(crypto.randomUUID(), accountId, shop_id, item.code, item.picUrl || '', item.description || '', item.code, price, item.picUrl || null, item.description || null, price || null).run()
 
-    const product = await db.prepare('SELECT id FROM products WHERE shop_id = ? AND sku = ?').bind(shop_id, item.code).first()
+    const product = await db.prepare('SELECT id FROM products WHERE account_id = ? AND shop_id = ? AND sku = ?').bind(accountId, shop_id, item.code).first()
 
     await db.prepare(
-      'INSERT INTO daily_product_stats (id, product_id, shop_id, date, view_count, viewer_count) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(product_id, date) DO UPDATE SET view_count = ?, viewer_count = ?'
-    ).bind(crypto.randomUUID(), product!.id, shop_id, date, item.productVisitorNum || 0, item.productVisitorNum || 0, item.productVisitorNum || 0, item.productVisitorNum || 0).run()
+      'INSERT INTO daily_product_stats (id, account_id, product_id, shop_id, date, view_count, viewer_count) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(product_id, date) DO UPDATE SET view_count = ?, viewer_count = ?'
+    ).bind(crypto.randomUUID(), accountId, product!.id, shop_id, date, item.productVisitorNum || 0, item.productVisitorNum || 0, item.productVisitorNum || 0, item.productVisitorNum || 0).run()
 
     // 同步商品 label
-    await syncProductLabel(db, (product as { id: string }).id, item.code).catch(() => {})
+    await syncProductLabel(db, accountId, (product as { id: string }).id, item.code, yxcCreds).catch(() => {})
   }
 
   return c.json({ message: '数据导入成功', imported_products: parsed.data.vroList.length, total_visitors: totalVisitors })
@@ -63,6 +65,7 @@ stats.post('/import', async (c) => {
 // --- Dashboard ---
 stats.get('/dashboard', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const shopId = c.req.query('shop_id')
 
   const today = new Date().toISOString().slice(0, 10)
@@ -76,29 +79,29 @@ stats.get('/dashboard', async (c) => {
   }
 
   const [todayStats, yesterdayStats] = await Promise.all([
-    db.prepare(`SELECT COALESCE(SUM(visitor_count), 0) as total FROM daily_shop_stats WHERE date = ?${shopFilter}`).bind(today, ...params).first(),
-    db.prepare(`SELECT COALESCE(SUM(visitor_count), 0) as total FROM daily_shop_stats WHERE date = ?${shopFilter}`).bind(yesterday, ...params).first(),
+    db.prepare(`SELECT COALESCE(SUM(visitor_count), 0) as total FROM daily_shop_stats WHERE date = ? AND account_id = ?${shopFilter}`).bind(today, accountId, ...params).first(),
+    db.prepare(`SELECT COALESCE(SUM(visitor_count), 0) as total FROM daily_shop_stats WHERE date = ? AND account_id = ?${shopFilter}`).bind(yesterday, accountId, ...params).first(),
   ])
 
   const sevenDaysAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10)
-  const trendParams = shopId ? [sevenDaysAgo, shopId] : [sevenDaysAgo]
+  const trendParams = shopId ? [sevenDaysAgo, accountId, shopId] : [sevenDaysAgo, accountId]
   const trend = await db.prepare(
-    `SELECT date, COALESCE(SUM(visitor_count), 0) as visitors FROM daily_shop_stats WHERE date >= ?${shopFilter} GROUP BY date ORDER BY date`
+    `SELECT date, COALESCE(SUM(visitor_count), 0) as visitors FROM daily_shop_stats WHERE date >= ? AND account_id = ?${shopFilter} GROUP BY date ORDER BY date`
   ).bind(...trendParams).all()
 
-  const topParams = shopId ? [sevenDaysAgo, shopId] : [sevenDaysAgo]
+  const topParams = shopId ? [sevenDaysAgo, accountId, shopId] : [sevenDaysAgo, accountId]
   const topProducts = await db.prepare(
-    `SELECT p.id, p.name, p.image_url, SUM(ps.view_count) as total_views, SUM(ps.viewer_count) as total_viewers FROM daily_product_stats ps JOIN products p ON ps.product_id = p.id WHERE ps.date >= ?${shopId ? ' AND ps.shop_id = ?' : ''} GROUP BY ps.product_id ORDER BY total_views DESC LIMIT 10`
+    `SELECT p.id, p.name, p.image_url, SUM(ps.view_count) as total_views, SUM(ps.viewer_count) as total_viewers FROM daily_product_stats ps JOIN products p ON ps.product_id = p.id AND p.account_id = ps.account_id WHERE ps.date >= ? AND ps.account_id = ?${shopId ? ' AND ps.shop_id = ?' : ''} GROUP BY ps.product_id ORDER BY total_views DESC LIMIT 10`
   ).bind(...topParams).all()
 
   // 成交汇总
   const txShopFilter = shopId ? ' AND shop_id = ?' : ''
-  const txTodayParams = shopId ? [today, shopId] : [today]
-  const txYesterdayParams = shopId ? [yesterday, shopId] : [yesterday]
+  const txTodayParams = shopId ? [today, accountId, shopId] : [today, accountId]
+  const txYesterdayParams = shopId ? [yesterday, accountId, shopId] : [yesterday, accountId]
 
   const [todayTx, yesterdayTx] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(CAST(price AS REAL) * quantity), 0) as total_amount FROM transactions WHERE date = ?${txShopFilter}`).bind(...txTodayParams).first<{ count: number; total_amount: number }>(),
-    db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(CAST(price AS REAL) * quantity), 0) as total_amount FROM transactions WHERE date = ?${txShopFilter}`).bind(...txYesterdayParams).first<{ count: number; total_amount: number }>(),
+    db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(CAST(price AS REAL) * quantity), 0) as total_amount FROM transactions WHERE date = ? AND account_id = ?${txShopFilter}`).bind(...txTodayParams).first<{ count: number; total_amount: number }>(),
+    db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(CAST(price AS REAL) * quantity), 0) as total_amount FROM transactions WHERE date = ? AND account_id = ?${txShopFilter}`).bind(...txYesterdayParams).first<{ count: number; total_amount: number }>(),
   ])
 
   return c.json({
@@ -116,6 +119,7 @@ stats.get('/dashboard', async (c) => {
 // Dashboard 退款汇总
 stats.get('/dashboard-refunds', async (c) => {
     const db = c.env.DB
+    const accountId = c.get('accountId')
     const shopId = c.req.query('shop_id')
 
     const today = new Date().toISOString().slice(0, 10)
@@ -123,8 +127,8 @@ stats.get('/dashboard-refunds', async (c) => {
 
     const shopFilter = shopId ? ' AND t.shop_id = ?' : ''
     const [todayRefund, yesterdayRefund] = await Promise.all([
-      db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(CAST(r.price AS REAL) * r.quantity), 0) as total_amount FROM refunds r JOIN transactions t ON r.transaction_id = t.id WHERE r.date = ?${shopFilter}`).bind(today, ...(shopId ? [shopId] : [])).first<{ count: number; total_amount: number }>(),
-      db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(CAST(r.price AS REAL) * r.quantity), 0) as total_amount FROM refunds r JOIN transactions t ON r.transaction_id = t.id WHERE r.date = ?${shopFilter}`).bind(yesterday, ...(shopId ? [shopId] : [])).first<{ count: number; total_amount: number }>(),
+      db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(CAST(r.price AS REAL) * r.quantity), 0) as total_amount FROM refunds r JOIN transactions t ON r.transaction_id = t.id AND t.account_id = r.account_id WHERE r.date = ? AND r.account_id = ?${shopFilter}`).bind(today, accountId, ...(shopId ? [shopId] : [])).first<{ count: number; total_amount: number }>(),
+      db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(CAST(r.price AS REAL) * r.quantity), 0) as total_amount FROM refunds r JOIN transactions t ON r.transaction_id = t.id AND t.account_id = r.account_id WHERE r.date = ? AND r.account_id = ?${shopFilter}`).bind(yesterday, accountId, ...(shopId ? [shopId] : [])).first<{ count: number; total_amount: number }>(),
     ])
 
     return c.json({
@@ -138,6 +142,7 @@ stats.get('/dashboard-refunds', async (c) => {
 // --- Trend query ---
 stats.get('/trend', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const shopId = c.req.query('shop_id')
   const start = c.req.query('start')
   const end = c.req.query('end')
@@ -146,8 +151,8 @@ stats.get('/trend', async (c) => {
     return c.json({ error: '请提供 start 和 end 日期参数' }, 400)
   }
 
-  const conditions = ['ds.date >= ?', 'ds.date <= ?']
-  const params: string[] = [start, end]
+  const conditions = ['ds.account_id = ?', 'ds.date >= ?', 'ds.date <= ?']
+  const params: string[] = [accountId, start, end]
   if (shopId) {
     conditions.push('ds.shop_id = ?')
     params.push(shopId)
@@ -155,12 +160,12 @@ stats.get('/trend', async (c) => {
   const where = conditions.join(' AND ')
 
   const shopTrend = await db.prepare(
-    `SELECT ds.date, ds.visitor_count, s.name as shop_name FROM daily_shop_stats ds JOIN shops s ON ds.shop_id = s.id WHERE ${where} ORDER BY ds.date`
+    `SELECT ds.date, ds.visitor_count, s.name as shop_name FROM daily_shop_stats ds JOIN shops s ON ds.shop_id = s.id AND s.account_id = ds.account_id WHERE ${where} ORDER BY ds.date`
   ).bind(...params).all()
 
   const productTrend = await db.prepare(
-    `SELECT ps.date, ps.view_count, ps.viewer_count, p.name as product_name, p.description, p.image_url FROM daily_product_stats ps JOIN products p ON ps.product_id = p.id WHERE ps.date >= ? AND ps.date <= ?${shopId ? ' AND ps.shop_id = ?' : ''} ORDER BY ps.date`
-  ).bind(start, end, ...(shopId ? [shopId] : [])).all()
+    `SELECT ps.date, ps.view_count, ps.viewer_count, p.name as product_name, p.description, p.image_url FROM daily_product_stats ps JOIN products p ON ps.product_id = p.id AND p.account_id = ps.account_id WHERE ps.account_id = ? AND ps.date >= ? AND ps.date <= ?${shopId ? ' AND ps.shop_id = ?' : ''} ORDER BY ps.date`
+  ).bind(accountId, start, end, ...(shopId ? [shopId] : [])).all()
 
   return c.json({ shopTrend: shopTrend.results, productTrend: productTrend.results })
 })
@@ -168,13 +173,14 @@ stats.get('/trend', async (c) => {
 // --- Top products ---
 stats.get('/top-products', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const shopId = c.req.query('shop_id')
   const start = c.req.query('start')
   const end = c.req.query('end')
   const limit = parseInt(c.req.query('limit') || '10')
 
-  const conditions = ['ps.date >= ?', 'ps.date <= ?']
-  const params: string[] = [start || new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10), end || new Date().toISOString().slice(0, 10)]
+  const conditions = ['ps.account_id = ?', 'ps.date >= ?', 'ps.date <= ?']
+  const params: string[] = [accountId, start || new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10), end || new Date().toISOString().slice(0, 10)]
   if (shopId) {
     conditions.push('ps.shop_id = ?')
     params.push(shopId)
@@ -182,7 +188,7 @@ stats.get('/top-products', async (c) => {
   const where = conditions.join(' AND ')
 
   const results = await db.prepare(
-    `SELECT p.id, p.name, p.image_url, p.sku, p.price, p.description, SUM(ps.view_count) as total_views, SUM(ps.viewer_count) as total_viewers FROM daily_product_stats ps JOIN products p ON ps.product_id = p.id WHERE ${where} GROUP BY ps.product_id ORDER BY total_views DESC LIMIT ?`
+    `SELECT p.id, p.name, p.image_url, p.sku, p.price, p.description, SUM(ps.view_count) as total_views, SUM(ps.viewer_count) as total_viewers FROM daily_product_stats ps JOIN products p ON ps.product_id = p.id AND p.account_id = ps.account_id WHERE ${where} GROUP BY ps.product_id ORDER BY total_views DESC LIMIT ?`
   ).bind(...params, limit).all()
 
   return c.json(results.results)
@@ -191,6 +197,7 @@ stats.get('/top-products', async (c) => {
 // --- Product ranking by views ---
 stats.get('/product-ranking', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const start = c.req.query('start')
   const end = c.req.query('end')
   const shopId = c.req.query('shop_id')
@@ -210,8 +217,8 @@ stats.get('/product-ranking', async (c) => {
   const orderClause = c.req.query('sort_order') === 'asc' ? 'ASC' : 'DESC'
 
   // start/end 均缺省时不过滤日期 = 全部时间
-  const conditions: string[] = []
-  const params: string[] = []
+  const conditions: string[] = ['ps.account_id = ?']
+  const params: string[] = [accountId]
   if (start) {
     conditions.push('ps.date >= ?')
     params.push(start)
@@ -225,8 +232,8 @@ stats.get('/product-ranking', async (c) => {
     params.push(shopId)
   }
   if (labelId) {
-    conditions.push('ps.product_id IN (SELECT product_id FROM product_label_relations WHERE label_id = ?)')
-    params.push(labelId)
+    conditions.push('ps.product_id IN (SELECT product_id FROM product_label_relations WHERE account_id = ? AND label_id = ?)')
+    params.push(accountId, labelId)
   }
   if (search) {
     conditions.push('p.description LIKE ?')
@@ -234,14 +241,14 @@ stats.get('/product-ranking', async (c) => {
   }
   const where = conditions.length ? conditions.join(' AND ') : '1=1'
 
-  const joinProducts = search ? ' JOIN products p ON ps.product_id = p.id' : ''
+  const joinProducts = search ? ' JOIN products p ON ps.product_id = p.id AND p.account_id = ps.account_id' : ''
   const totalRes = await db.prepare(
     `SELECT COUNT(DISTINCT ps.product_id) as total FROM daily_product_stats ps${joinProducts} WHERE ${where}`
   ).bind(...params).first<{ total: number }>()
 
   // 事务数：与上方一致地按 start/end + shop 过滤
-  const txConditions: string[] = []
-  const txParams: string[] = []
+  const txConditions: string[] = ['account_id = ?']
+  const txParams: string[] = [accountId]
   if (start) {
     txConditions.push('date >= ?')
     txParams.push(start)
@@ -254,7 +261,7 @@ stats.get('/product-ranking', async (c) => {
     txConditions.push('shop_id = ?')
     txParams.push(shopId)
   }
-  const txWhere = txConditions.length ? `WHERE ${txConditions.join(' AND ')}` : ''
+  const txWhere = `WHERE ${txConditions.join(' AND ')}`
   const txCounts = await db.prepare(
     `SELECT product_id, SUM(quantity) as total_tx_count FROM transactions ${txWhere} GROUP BY product_id`
   ).bind(...txParams).all()
@@ -265,9 +272,9 @@ stats.get('/product-ranking', async (c) => {
 
   const results = await db.prepare(
     `SELECT p.id, p.name, p.image_url, p.sku, p.price, p.description, SUM(ps.view_count) as total_views, SUM(ps.viewer_count) as total_viewers,
-      (SELECT pn.content FROM product_notes pn WHERE pn.product_id = p.id ORDER BY pn.created_at DESC LIMIT 1) as latest_note_content,
-      (SELECT pn.created_at FROM product_notes pn WHERE pn.product_id = p.id ORDER BY pn.created_at DESC LIMIT 1) as latest_note_at
-     FROM daily_product_stats ps JOIN products p ON ps.product_id = p.id WHERE ${where} GROUP BY ps.product_id ORDER BY ${sortColumn} ${orderClause} LIMIT ? OFFSET ?`
+      (SELECT pn.content FROM product_notes pn WHERE pn.product_id = p.id AND pn.account_id = p.account_id ORDER BY pn.created_at DESC LIMIT 1) as latest_note_content,
+      (SELECT pn.created_at FROM product_notes pn WHERE pn.product_id = p.id AND pn.account_id = p.account_id ORDER BY pn.created_at DESC LIMIT 1) as latest_note_at
+     FROM daily_product_stats ps JOIN products p ON ps.product_id = p.id AND p.account_id = ps.account_id WHERE ${where} GROUP BY ps.product_id ORDER BY ${sortColumn} ${orderClause} LIMIT ? OFFSET ?`
   ).bind(...params, limit, offset).all()
 
   const ranking = (results.results as any[]).map((r) => ({
@@ -281,17 +288,19 @@ stats.get('/product-ranking', async (c) => {
 // --- Single product daily stats ---
 stats.get('/product/:id', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const productId = c.req.param('id')
   const start = c.req.query('start')
   const end = c.req.query('end')
 
-  const product = await db.prepare('SELECT id, name, image_url, sku, description, price FROM products WHERE id = ?').bind(productId).first()
+  const product = await db.prepare('SELECT id, name, image_url, sku, description, price FROM products WHERE id = ? AND account_id = ?').bind(productId, accountId).first()
   if (!product) {
     return c.json({ error: '商品不存在' }, 404)
   }
 
-  const conditions = ['date >= ?', 'date <= ?']
+  const conditions = ['account_id = ?', 'date >= ?', 'date <= ?']
   const params: string[] = [
+    accountId,
     start || new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10),
     end || new Date().toISOString().slice(0, 10),
   ]
@@ -315,8 +324,8 @@ stats.get('/product/:id', async (c) => {
 
   // 填充空缺日期
   const statsMap = new Map<string, any>(mergedStats.map((s) => [s.date, s]))
-  const startDate = params[0]
-  const endDate = params[1]
+  const startDate = params[1]
+  const endDate = params[2]
   const filledStats: any[] = []
   const d = new Date(startDate + 'T00:00:00Z')
   const endD = new Date(endDate + 'T00:00:00Z')
@@ -342,11 +351,16 @@ stats.post('/import-shop-stats', async (c) => {
   }
 
   const db = c.env.DB
+  const accountId = c.get('accountId')
+  const shop = await db.prepare('SELECT id FROM shops WHERE id = ? AND account_id = ?').bind(shop_id, accountId).first()
+  if (!shop) {
+    return c.json({ error: '店铺不存在' }, 400)
+  }
 
   await db.prepare(
-    `INSERT INTO daily_shop_stats (id, shop_id, date, visitor_count) VALUES (?, ?, ?, ?)
+    `INSERT INTO daily_shop_stats (id, account_id, shop_id, date, visitor_count) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(shop_id, date) DO UPDATE SET visitor_count = ?`
-  ).bind(crypto.randomUUID(), shop_id, date, visitor_count, visitor_count).run()
+  ).bind(crypto.randomUUID(), accountId, shop_id, date, visitor_count, visitor_count).run()
 
   return c.json({ message: '店铺统计已更新', visitor_count })
 })
@@ -365,11 +379,16 @@ stats.post('/import-visitors', async (c) => {
   }
 
   const db = c.env.DB
+  const accountId = c.get('accountId')
+  const shop = await db.prepare('SELECT id FROM shops WHERE id = ? AND account_id = ?').bind(shop_id, accountId).first()
+  if (!shop) {
+    return c.json({ error: '店铺不存在' }, 400)
+  }
 
   // Find the product by shop_id and sku
   const product = await db
-    .prepare('SELECT id FROM products WHERE shop_id = ? AND sku = ?')
-    .bind(shop_id, product_sku)
+    .prepare('SELECT id FROM products WHERE account_id = ? AND shop_id = ? AND sku = ?')
+    .bind(accountId, shop_id, product_sku)
     .first<{ id: string }>()
 
   if (!product) {
@@ -383,9 +402,9 @@ stats.post('/import-visitors', async (c) => {
 
     // Upsert visitor
     await db.prepare(
-      `INSERT INTO visitors (id, ext_visitor_id, nick_name, icon_url, city_name, description)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(ext_visitor_id) DO UPDATE SET
+      `INSERT INTO visitors (id, account_id, ext_visitor_id, nick_name, icon_url, city_name, description)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(account_id, ext_visitor_id) DO UPDATE SET
          nick_name = COALESCE(?, nick_name),
          icon_url = COALESCE(?, icon_url),
          city_name = COALESCE(?, city_name),
@@ -393,7 +412,7 @@ stats.post('/import-visitors', async (c) => {
          updated_at = datetime('now')`
     )
       .bind(
-        crypto.randomUUID(), v.id,
+        crypto.randomUUID(), accountId, v.id,
         v.nickName || '', v.iconUrl || '', v.cityName || '', v.description || '',
         v.nickName || null, v.iconUrl || null, v.cityName || null, v.description || null,
       )
@@ -401,18 +420,18 @@ stats.post('/import-visitors', async (c) => {
 
     // Get visitor internal id
     const visitor = await db
-      .prepare('SELECT id FROM visitors WHERE ext_visitor_id = ?')
-      .bind(v.id)
+      .prepare('SELECT id FROM visitors WHERE account_id = ? AND ext_visitor_id = ?')
+      .bind(accountId, v.id)
       .first<{ id: string }>()
 
     if (!visitor) continue
 
     // Insert relation with visit_count=1 (ignore if duplicate)
     await db.prepare(
-      `INSERT OR IGNORE INTO product_visitor_relations (id, product_id, visitor_id, date, visit_count)
-       VALUES (?, ?, ?, ?, 1)`
+      `INSERT OR IGNORE INTO product_visitor_relations (id, account_id, product_id, visitor_id, date, visit_count)
+       VALUES (?, ?, ?, ?, ?, 1)`
     )
-      .bind(crypto.randomUUID(), product.id, visitor.id, date)
+      .bind(crypto.randomUUID(), accountId, product.id, visitor.id, date)
       .run()
 
     imported++
@@ -445,23 +464,28 @@ stats.post('/import-by-visitor', async (c) => {
   }
 
   const db = c.env.DB
+  const accountId = c.get('accountId')
+  const shop = await db.prepare('SELECT id FROM shops WHERE id = ? AND account_id = ?').bind(shop_id, accountId).first()
+  if (!shop) {
+    return c.json({ error: '店铺不存在' }, 400)
+  }
 
   // Upsert visitor
   await db.prepare(
-    `INSERT INTO visitors (id, ext_visitor_id, nick_name, icon_url)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(ext_visitor_id) DO UPDATE SET
+    `INSERT INTO visitors (id, account_id, ext_visitor_id, nick_name, icon_url)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(account_id, ext_visitor_id) DO UPDATE SET
        nick_name = COALESCE(?, nick_name),
        icon_url = COALESCE(?, icon_url),
        updated_at = datetime('now')`
   ).bind(
-    crypto.randomUUID(), visitor.uid, visitor.nick_name || '', visitor.iconUrl || '',
+    crypto.randomUUID(), accountId, visitor.uid, visitor.nick_name || '', visitor.iconUrl || '',
     visitor.nick_name || null, visitor.iconUrl || null,
   ).run()
 
   const visitorRow = await db
-    .prepare('SELECT id FROM visitors WHERE ext_visitor_id = ?')
-    .bind(visitor.uid)
+    .prepare('SELECT id FROM visitors WHERE account_id = ? AND ext_visitor_id = ?')
+    .bind(accountId, visitor.uid)
     .first<{ id: string }>()
 
   if (!visitorRow) {
@@ -469,14 +493,16 @@ stats.post('/import-by-visitor', async (c) => {
   }
 
   let imported = 0
+  const aliCreds = await getAliyizhanCredentials(db, accountId)
+  const yxcCreds = await getYxcappCredentials(db, accountId)
 
   for (const pv of product_visits) {
     if (!pv.code) continue
 
     // 检查商品是否已存在
     const existingProduct = await db
-      .prepare('SELECT id FROM products WHERE shop_id = ? AND sku = ?')
-      .bind(shop_id, pv.code)
+      .prepare('SELECT id FROM products WHERE account_id = ? AND shop_id = ? AND sku = ?')
+      .bind(accountId, shop_id, pv.code)
       .first<{ id: string }>()
 
     let productId: string | undefined
@@ -486,23 +512,23 @@ stats.post('/import-by-visitor', async (c) => {
       productId = existingProduct.id
     } else {
       // 商品不存在，创建新商品
-      const price = await extractPriceWithApi(pv.description || '', pv.code)
+      const price = await extractPriceWithApi(pv.description || '', pv.code, aliCreds)
 
       await db.prepare(
-        `INSERT INTO products (id, shop_id, name, image_url, description, sku, price) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO products (id, account_id, shop_id, name, image_url, description, sku, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
-        crypto.randomUUID(), shop_id, pv.code, pv.picUrl || '', pv.description || '', pv.code, price,
+        crypto.randomUUID(), accountId, shop_id, pv.code, pv.picUrl || '', pv.description || '', pv.code, price,
       ).run()
 
       const newProduct = await db
-        .prepare('SELECT id FROM products WHERE shop_id = ? AND sku = ?')
-        .bind(shop_id, pv.code)
+        .prepare('SELECT id FROM products WHERE account_id = ? AND shop_id = ? AND sku = ?')
+        .bind(accountId, shop_id, pv.code)
         .first<{ id: string }>()
 
       if (newProduct) {
         productId = newProduct.id
         // 同步商品 label
-        await syncProductLabel(db, productId, pv.code).catch(() => {})
+        await syncProductLabel(db, accountId, productId, pv.code, yxcCreds).catch(() => {})
       }
     }
 
@@ -510,11 +536,11 @@ stats.post('/import-by-visitor', async (c) => {
 
     // Upsert relation with visit_count
     await db.prepare(
-      `INSERT INTO product_visitor_relations (id, product_id, visitor_id, date, visit_count)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO product_visitor_relations (id, account_id, product_id, visitor_id, date, visit_count)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(product_id, visitor_id, date) DO UPDATE SET visit_count = ?`
     ).bind(
-      crypto.randomUUID(), productId, visitorRow.id, date, pv.visit_count, pv.visit_count,
+      crypto.randomUUID(), accountId, productId, visitorRow.id, date, pv.visit_count, pv.visit_count,
     ).run()
 
     imported++
@@ -536,10 +562,11 @@ stats.post('/recalculate-product-stats', async (c) => {
   }
 
   const db = c.env.DB
+  const accountId = c.get('accountId')
 
   const product = await db
-    .prepare('SELECT id FROM products WHERE shop_id = ? AND sku = ?')
-    .bind(shop_id, product_sku)
+    .prepare('SELECT id FROM products WHERE account_id = ? AND shop_id = ? AND sku = ?')
+    .bind(accountId, shop_id, product_sku)
     .first<{ id: string }>()
 
   if (!product) {
@@ -549,19 +576,19 @@ stats.post('/recalculate-product-stats', async (c) => {
   // 从 product_visitor_relations 聚合统计
   const agg = await db.prepare(
     `SELECT COALESCE(SUM(visit_count), 0) as total_views, COUNT(*) as total_viewers
-     FROM product_visitor_relations WHERE product_id = ? AND date = ?`
-  ).bind(product.id, date).first<{ total_views: number; total_viewers: number }>()
+     FROM product_visitor_relations WHERE account_id = ? AND product_id = ? AND date = ?`
+  ).bind(accountId, product.id, date).first<{ total_views: number; total_viewers: number }>()
 
   const view_count = agg?.total_views || 0
   const viewer_count = agg?.total_viewers || 0
 
   // Upsert daily_product_stats
   await db.prepare(
-    `INSERT INTO daily_product_stats (id, product_id, shop_id, date, view_count, viewer_count)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO daily_product_stats (id, account_id, product_id, shop_id, date, view_count, viewer_count)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(product_id, date) DO UPDATE SET view_count = ?, viewer_count = ?`
   ).bind(
-    crypto.randomUUID(), product.id, shop_id, date, view_count, viewer_count,
+    crypto.randomUUID(), accountId, product.id, shop_id, date, view_count, viewer_count,
     view_count, viewer_count,
   ).run()
 
@@ -571,11 +598,12 @@ stats.post('/recalculate-product-stats', async (c) => {
 // --- Get visitors for a product on a date ---
 stats.get('/product/:id/visitors', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const productId = c.req.param('id')
   const date = c.req.query('date')
 
-  const conditions = ['pvr.product_id = ?']
-  const params: string[] = [productId]
+  const conditions = ['pvr.account_id = ?', 'pvr.product_id = ?']
+  const params: string[] = [accountId, productId]
 
   if (date) {
     conditions.push('pvr.date = ?')
@@ -587,7 +615,7 @@ stats.get('/product/:id/visitors', async (c) => {
   const results = await db.prepare(
     `SELECT v.id, v.ext_visitor_id, v.nick_name, v.icon_url, v.city_name, v.description, pvr.date, pvr.visit_count
      FROM product_visitor_relations pvr
-     JOIN visitors v ON pvr.visitor_id = v.id
+     JOIN visitors v ON pvr.visitor_id = v.id AND v.account_id = pvr.account_id
      WHERE ${where}
      ORDER BY pvr.date DESC, v.nick_name`
   )
@@ -600,13 +628,14 @@ stats.get('/product/:id/visitors', async (c) => {
 // --- Get all visitors (paginated) ---
 stats.get('/visitors', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const page = parseInt(c.req.query('page') || '1')
   const limit = parseInt(c.req.query('limit') || '30')
   const offset = (page - 1) * limit
   const search = c.req.query('search')
 
-  let where = '1=1'
-  const params: string[] = []
+  let where = 'v.account_id = ?'
+  const params: string[] = [accountId]
 
   if (search) {
     where += ' AND (v.nick_name LIKE ? OR v.description LIKE ? OR v.city_name LIKE ?)'
@@ -617,25 +646,23 @@ stats.get('/visitors', async (c) => {
 
   // 日期筛选：用子查询避免 JOIN 笛卡尔积
   const dateFilter = visitDate
-    ? ` AND v.id IN (SELECT visitor_id FROM product_visitor_relations WHERE date = ?)`
+    ? ` AND v.id IN (SELECT visitor_id FROM product_visitor_relations WHERE account_id = ? AND date = ?)`
     : ''
-  if (visitDate) params.push(visitDate)
+  if (visitDate) params.push(accountId, visitDate)
 
   const total = await db.prepare(
     `SELECT COUNT(*) as count FROM visitors v WHERE ${where}${dateFilter}`
   ).bind(...params).first<{ count: number }>()
 
-  const countParams = [...params]
-
   const results = await db.prepare(
     `SELECT v.*, COALESCE(SUM(pvr.visit_count), 0) as visit_count
      FROM visitors v
-     LEFT JOIN product_visitor_relations pvr ON v.id = pvr.visitor_id${visitDate ? ' AND pvr.date = ?' : ''}
+     LEFT JOIN product_visitor_relations pvr ON v.id = pvr.visitor_id AND pvr.account_id = v.account_id${visitDate ? ' AND pvr.date = ?' : ''}
      WHERE ${where}${dateFilter}
      GROUP BY v.id
      ORDER BY visit_count DESC, v.updated_at DESC
      LIMIT ? OFFSET ?`
-  ).bind(...countParams, ...(visitDate ? [visitDate] : []), limit, offset).all()
+  ).bind(...(visitDate ? [visitDate] : []), ...params, limit, offset).all()
 
   return c.json({
     visitors: results.results,
@@ -648,15 +675,16 @@ stats.get('/visitors', async (c) => {
 // --- Get products visited by a visitor ---
 stats.get('/visitors/:id/products', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const visitorId = c.req.param('id')
 
   const results = await db.prepare(
     `SELECT p.id, p.name, p.image_url, p.sku, p.price, p.description, pvr.date, pvr.visit_count
      FROM product_visitor_relations pvr
-     JOIN products p ON pvr.product_id = p.id
-     WHERE pvr.visitor_id = ?
+     JOIN products p ON pvr.product_id = p.id AND p.account_id = pvr.account_id
+     WHERE pvr.account_id = ? AND pvr.visitor_id = ?
      ORDER BY pvr.date DESC, pvr.visit_count DESC`
-  ).bind(visitorId).all()
+  ).bind(accountId, visitorId).all()
 
   return c.json(results.results)
 })
@@ -680,11 +708,18 @@ stats.post('/transactions', async (c) => {
   }
 
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const id = crypto.randomUUID()
 
+  const product = await db.prepare('SELECT id FROM products WHERE id = ? AND account_id = ?').bind(product_id, accountId).first()
+  const shop = await db.prepare('SELECT id FROM shops WHERE id = ? AND account_id = ?').bind(shop_id, accountId).first()
+  if (!product || !shop) {
+    return c.json({ error: '商品或店铺不存在' }, 400)
+  }
+
   await db.prepare(
-    'INSERT INTO transactions (id, product_id, shop_id, price, quantity, date, note, purchase_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).bind(id, product_id, shop_id, price, quantity || 1, date, note || '', purchase_price || '').run()
+    'INSERT INTO transactions (id, account_id, product_id, shop_id, price, quantity, date, note, purchase_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(id, accountId, product_id, shop_id, price, quantity || 1, date, note || '', purchase_price || '').run()
 
   return c.json({ id, product_id, shop_id, price, quantity: quantity || 1, date, note: note || '', purchase_price: purchase_price || '' })
 })
@@ -704,9 +739,10 @@ stats.put('/transactions/:id', async (c) => {
   }
 
   const db = c.env.DB
+  const accountId = c.get('accountId')
   await db.prepare(
-    'UPDATE transactions SET price = ?, quantity = ?, date = ?, note = ?, purchase_price = ? WHERE id = ?'
-  ).bind(price, quantity || 1, date, note || '', purchase_price || '', c.req.param('id')).run()
+    'UPDATE transactions SET price = ?, quantity = ?, date = ?, note = ?, purchase_price = ? WHERE id = ? AND account_id = ?'
+  ).bind(price, quantity || 1, date, note || '', purchase_price || '', c.req.param('id'), accountId).run()
 
   return c.json({ message: '更新成功' })
 })
@@ -714,6 +750,7 @@ stats.put('/transactions/:id', async (c) => {
 // List transactions
 stats.get('/transactions', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const shopId = c.req.query('shop_id')
   const productId = c.req.query('product_id')
   const start = c.req.query('start')
@@ -724,20 +761,20 @@ stats.get('/transactions', async (c) => {
   const limit = Math.max(1, parseInt(c.req.query('limit') || '30'))
   const offset = (page - 1) * limit
 
-  const conditions: string[] = []
-  const params: string[] = []
+  const conditions: string[] = ['t.account_id = ?']
+  const params: string[] = [accountId]
 
   if (shopId) { conditions.push('t.shop_id = ?'); params.push(shopId) }
   if (productId) { conditions.push('t.product_id = ?'); params.push(productId) }
   if (start) { conditions.push('t.date >= ?'); params.push(start) }
   if (end) { conditions.push('t.date <= ?'); params.push(end) }
   if (search) { conditions.push('p.description LIKE ?'); params.push(`%${search}%`) }
-  if (labelId) { conditions.push('t.product_id IN (SELECT product_id FROM product_label_relations WHERE label_id = ?)'); params.push(labelId) }
+  if (labelId) { conditions.push('t.product_id IN (SELECT product_id FROM product_label_relations WHERE account_id = ? AND label_id = ?)'); params.push(accountId, labelId) }
 
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+  const where = `WHERE ${conditions.join(' AND ')}`
 
   const total = await db.prepare(
-    `SELECT COUNT(*) as count FROM transactions t JOIN products p ON t.product_id = p.id ${where}`
+    `SELECT COUNT(*) as count FROM transactions t JOIN products p ON t.product_id = p.id AND p.account_id = t.account_id ${where}`
   ).bind(...params).first<{ count: number }>()
 
   // 所选时间范围内的汇总（不分页）。成交额/数量为全部订单；
@@ -748,7 +785,7 @@ stats.get('/transactions', async (c) => {
        COALESCE(SUM(CAST(t.price AS REAL) * t.quantity), 0) as total_amount,
        COALESCE(SUM(CASE WHEN t.purchase_price != '' THEN CAST(t.price AS REAL) * t.quantity ELSE 0 END), 0) as pp_amount,
        COALESCE(SUM(CASE WHEN t.purchase_price != '' THEN CAST(t.purchase_price AS REAL) * t.quantity ELSE 0 END), 0) as pp_cost
-     FROM transactions t JOIN products p ON t.product_id = p.id ${where}`
+     FROM transactions t JOIN products p ON t.product_id = p.id AND p.account_id = t.account_id ${where}`
   ).bind(...params).first<{ total_quantity: number; total_amount: number; pp_amount: number; pp_cost: number }>()
 
   const refundSummary = await db.prepare(
@@ -759,8 +796,8 @@ stats.get('/transactions', async (c) => {
        COALESCE(SUM(CASE WHEN t.purchase_price != '' THEN CAST(r.price AS REAL) * r.quantity ELSE 0 END), 0) as pp_refund,
        COALESCE(SUM(CASE WHEN t.purchase_price != '' THEN CAST(t.purchase_price AS REAL) * r.quantity ELSE 0 END), 0) as pp_refund_cost
      FROM refunds r
-     JOIN transactions t ON r.transaction_id = t.id
-     JOIN products p ON t.product_id = p.id
+     JOIN transactions t ON r.transaction_id = t.id AND t.account_id = r.account_id
+     JOIN products p ON t.product_id = p.id AND p.account_id = t.account_id
      ${where}`
   ).bind(...params).first<{ total_refund_quantity: number; total_refund_amount: number; total_refund_count: number; pp_refund: number; pp_refund_cost: number }>()
 
@@ -785,9 +822,9 @@ stats.get('/transactions', async (c) => {
        COALESCE(SUM(r.quantity), 0) as refund_quantity,
        COUNT(r.id) as refund_count
      FROM transactions t
-     JOIN products p ON t.product_id = p.id
-     JOIN shops s ON t.shop_id = s.id
-     LEFT JOIN refunds r ON t.id = r.transaction_id
+     JOIN products p ON t.product_id = p.id AND p.account_id = t.account_id
+     JOIN shops s ON t.shop_id = s.id AND s.account_id = t.account_id
+     LEFT JOIN refunds r ON t.id = r.transaction_id AND r.account_id = t.account_id
      ${where}
      GROUP BY t.id
      ORDER BY t.date DESC, t.created_at DESC
@@ -806,13 +843,15 @@ stats.get('/transactions', async (c) => {
 // Delete transaction
 stats.delete('/transactions/:id', async (c) => {
   const db = c.env.DB
-  await db.prepare('DELETE FROM transactions WHERE id = ?').bind(c.req.param('id')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('DELETE FROM transactions WHERE id = ? AND account_id = ?').bind(c.req.param('id'), accountId).run()
   return c.json({ message: '删除成功' })
 })
 
 // Transaction trend
 stats.get('/transactions/trend', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const shopId = c.req.query('shop_id')
   const start = c.req.query('start')
   const end = c.req.query('end')
@@ -821,8 +860,8 @@ stats.get('/transactions/trend', async (c) => {
     return c.json({ error: '请提供 start 和 end 日期参数' }, 400)
   }
 
-  const conditions = ['date >= ?', 'date <= ?']
-  const params: string[] = [start, end]
+  const conditions = ['account_id = ?', 'date >= ?', 'date <= ?']
+  const params: string[] = [accountId, start, end]
   if (shopId) { conditions.push('shop_id = ?'); params.push(shopId) }
   const where = `WHERE ${conditions.join(' AND ')}`
 
@@ -850,16 +889,17 @@ stats.post('/refunds', async (c) => {
   }
 
   const db = c.env.DB
+  const accountId = c.get('accountId')
 
-  const tx = await db.prepare('SELECT * FROM transactions WHERE id = ?').bind(transaction_id).first()
+  const tx = await db.prepare('SELECT * FROM transactions WHERE id = ? AND account_id = ?').bind(transaction_id, accountId).first()
   if (!tx) {
     return c.json({ error: '成交记录不存在' }, 404)
   }
 
   const id = crypto.randomUUID()
   await db.prepare(
-    'INSERT INTO refunds (id, transaction_id, price, quantity, date, note) VALUES (?, ?, ?, ?, ?, ?)'
-  ).bind(id, transaction_id, price, quantity || 1, date, note || '').run()
+    'INSERT INTO refunds (id, account_id, transaction_id, price, quantity, date, note) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).bind(id, accountId, transaction_id, price, quantity || 1, date, note || '').run()
 
   return c.json({ id, transaction_id, price, quantity: quantity || 1, date, note: note || '' })
 })
@@ -867,24 +907,25 @@ stats.post('/refunds', async (c) => {
 // List refunds
 stats.get('/refunds', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const start = c.req.query('start')
   const end = c.req.query('end')
   const shopId = c.req.query('shop_id')
 
-  const conditions: string[] = []
-  const params: string[] = []
+  const conditions: string[] = ['r.account_id = ?']
+  const params: string[] = [accountId]
 
   if (start) { conditions.push('r.date >= ?'); params.push(start) }
   if (end) { conditions.push('r.date <= ?'); params.push(end) }
   if (shopId) { conditions.push('t.shop_id = ?'); params.push(shopId) }
 
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+  const where = `WHERE ${conditions.join(' AND ')}`
 
   const results = await db.prepare(
     `SELECT r.*, p.name as product_name, p.image_url, p.sku, t.price as tx_price, t.quantity as tx_quantity, t.date as tx_date
      FROM refunds r
-     JOIN transactions t ON r.transaction_id = t.id
-     JOIN products p ON t.product_id = p.id
+     JOIN transactions t ON r.transaction_id = t.id AND t.account_id = r.account_id
+     JOIN products p ON t.product_id = p.id AND p.account_id = t.account_id
      ${where}
      ORDER BY r.date DESC, r.created_at DESC`
   ).bind(...params).all()
@@ -895,13 +936,15 @@ stats.get('/refunds', async (c) => {
 // Delete refund
 stats.delete('/refunds/:id', async (c) => {
   const db = c.env.DB
-  await db.prepare('DELETE FROM refunds WHERE id = ?').bind(c.req.param('id')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('DELETE FROM refunds WHERE id = ? AND account_id = ?').bind(c.req.param('id'), accountId).run()
   return c.json({ message: '删除成功' })
 })
 
 // --- Label daily visitor/view trend ---
 stats.get('/label-trend', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const labelIdsRaw = c.req.query('label_ids') || ''
   const start = c.req.query('start')
   const end = c.req.query('end')
@@ -913,8 +956,8 @@ stats.get('/label-trend', async (c) => {
   }
 
   const placeholders = labelIds.map(() => '?').join(',')
-  const conditions = [`pl.label_id IN (${placeholders})`, 'pvr.date >= ?', 'pvr.date <= ?']
-  const params: string[] = [...labelIds, start, end]
+  const conditions = ['pl.account_id = ?', `pl.label_id IN (${placeholders})`, 'pvr.account_id = ?', 'pvr.date >= ?', 'pvr.date <= ?']
+  const params: string[] = [accountId, ...labelIds, accountId, start, end]
   if (shopId) {
     conditions.push('p.shop_id = ?')
     params.push(shopId)
@@ -926,9 +969,9 @@ stats.get('/label-trend', async (c) => {
             COUNT(DISTINCT pvr.visitor_id) AS visitor_count,
             COALESCE(SUM(pvr.visit_count), 0) AS view_count
      FROM product_visitor_relations pvr
-     JOIN product_label_relations plr ON pvr.product_id = plr.product_id
-     JOIN product_labels pl ON plr.label_id = pl.label_id
-     JOIN products p ON pvr.product_id = p.id
+     JOIN product_label_relations plr ON pvr.product_id = plr.product_id AND pvr.account_id = plr.account_id
+     JOIN product_labels pl ON plr.label_id = pl.label_id AND plr.account_id = pl.account_id
+     JOIN products p ON pvr.product_id = p.id AND pvr.account_id = p.account_id
      WHERE ${where}
      GROUP BY pvr.date, pl.label_id
      ORDER BY pvr.date, pl.sort`
@@ -979,6 +1022,7 @@ stats.get('/label-trend', async (c) => {
 // --- Label daily transaction trend ---
 stats.get('/label-tx-trend', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const labelIdsRaw = c.req.query('label_ids') || ''
   const start = c.req.query('start')
   const end = c.req.query('end')
@@ -990,8 +1034,8 @@ stats.get('/label-tx-trend', async (c) => {
   }
 
   const placeholders = labelIds.map(() => '?').join(',')
-  const conditions = [`pl.label_id IN (${placeholders})`, 't.date >= ?', 't.date <= ?']
-  const params: string[] = [...labelIds, start, end]
+  const conditions = ['pl.account_id = ?', `pl.label_id IN (${placeholders})`, 't.account_id = ?', 't.date >= ?', 't.date <= ?']
+  const params: string[] = [accountId, ...labelIds, accountId, start, end]
   if (shopId) {
     conditions.push('t.shop_id = ?')
     params.push(shopId)
@@ -1003,8 +1047,8 @@ stats.get('/label-tx-trend', async (c) => {
             COUNT(*) AS tx_count,
             COALESCE(SUM(CAST(t.price AS REAL) * t.quantity), 0) AS tx_amount
      FROM transactions t
-     JOIN product_label_relations plr ON t.product_id = plr.product_id
-     JOIN product_labels pl ON plr.label_id = pl.label_id
+     JOIN product_label_relations plr ON t.product_id = plr.product_id AND t.account_id = plr.account_id
+     JOIN product_labels pl ON plr.label_id = pl.label_id AND plr.account_id = pl.account_id
      WHERE ${where}
      GROUP BY t.date, pl.label_id
      ORDER BY t.date, pl.sort`
@@ -1054,6 +1098,7 @@ stats.get('/label-tx-trend', async (c) => {
 // --- Label 某天按商品拆分的浏览记录（点击趋势图某个点时调用）---
 stats.get('/label-products', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const labelId = c.req.query('label_id')
   const date = c.req.query('date')
   const shopId = c.req.query('shop_id')
@@ -1062,8 +1107,8 @@ stats.get('/label-products', async (c) => {
     return c.json({ items: [] })
   }
 
-  const conditions = ['plr.label_id = ?', 'pvr.date = ?']
-  const params: string[] = [labelId, date]
+  const conditions = ['pvr.account_id = ?', 'plr.label_id = ?', 'pvr.date = ?']
+  const params: string[] = [accountId, labelId, date]
   if (shopId) {
     conditions.push('p.shop_id = ?')
     params.push(shopId)
@@ -1075,8 +1120,8 @@ stats.get('/label-products', async (c) => {
             COUNT(DISTINCT pvr.visitor_id) AS visitor_count,
             COALESCE(SUM(pvr.visit_count), 0) AS view_count
      FROM product_visitor_relations pvr
-     JOIN products p ON pvr.product_id = p.id
-     JOIN product_label_relations plr ON pvr.product_id = plr.product_id
+     JOIN products p ON pvr.product_id = p.id AND p.account_id = pvr.account_id
+     JOIN product_label_relations plr ON pvr.product_id = plr.product_id AND pvr.account_id = plr.account_id
      WHERE ${where}
      GROUP BY p.id
      ORDER BY visitor_count DESC`
@@ -1088,6 +1133,7 @@ stats.get('/label-products', async (c) => {
 // --- 全部 label 的销量汇总（独立时间范围，留空表示全部时间）---
 stats.get('/label-sales', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const start = c.req.query('start')
   const end = c.req.query('end')
   const shopId = c.req.query('shop_id')
@@ -1113,11 +1159,12 @@ stats.get('/label-sales', async (c) => {
     `SELECT pl.label_id, pl.label_name, pl.sort,
             COALESCE(SUM(t.quantity), 0) AS tx_quantity
      FROM product_labels pl
-     LEFT JOIN product_label_relations plr ON pl.label_id = plr.label_id
-     LEFT JOIN transactions t ON plr.product_id = t.product_id${onClause}
-     GROUP BY pl.label_id, pl.label_name, pl.sort
+     LEFT JOIN product_label_relations plr ON pl.label_id = plr.label_id AND pl.account_id = plr.account_id
+     LEFT JOIN transactions t ON plr.product_id = t.product_id AND t.account_id = pl.account_id${onClause}
+     WHERE pl.account_id = ? AND pl.label_id != '__NONE__'
+     GROUP BY pl.account_id, pl.label_id, pl.label_name, pl.sort
      ORDER BY tx_quantity DESC, pl.sort`
-  ).bind(...params).all<LabelSalesItem>()
+  ).bind(...params, accountId).all<LabelSalesItem>()
 
   return c.json({ items: rows.results })
 })
@@ -1125,6 +1172,7 @@ stats.get('/label-sales', async (c) => {
 // --- 某 label 在区间内的销售商品（按销量降序，点击“详情”时调用）---
 stats.get('/label-sales-products', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const labelId = c.req.query('label_id')
   const start = c.req.query('start')
   const end = c.req.query('end')
@@ -1134,8 +1182,8 @@ stats.get('/label-sales-products', async (c) => {
     return c.json({ items: [] })
   }
 
-  const conditions = ['plr.label_id = ?']
-  const params: string[] = [labelId]
+  const conditions = ['plr.account_id = ?', 'plr.label_id = ?']
+  const params: string[] = [accountId, labelId]
   if (start) {
     conditions.push('t.date >= ?')
     params.push(start)
@@ -1154,8 +1202,8 @@ stats.get('/label-sales-products', async (c) => {
     `SELECT p.id, p.name, p.image_url, p.sku, p.description,
             COALESCE(SUM(t.quantity), 0) AS tx_quantity
      FROM transactions t
-     JOIN products p ON t.product_id = p.id
-     JOIN product_label_relations plr ON t.product_id = plr.product_id
+     JOIN products p ON t.product_id = p.id AND p.account_id = t.account_id
+     JOIN product_label_relations plr ON t.product_id = plr.product_id AND t.account_id = plr.account_id
      WHERE ${where}
      GROUP BY p.id
      ORDER BY tx_quantity DESC`

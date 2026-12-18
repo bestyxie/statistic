@@ -156,13 +156,65 @@ interface RefundInput {
   note: string
 }
 
+export interface AuthUser {
+  id: string
+  username: string
+  account_id: string
+  is_super_admin: boolean
+}
+
+export interface AuthAccount {
+  id: string
+  name: string
+  disabled?: boolean
+}
+
+export interface MeResponse {
+  user: AuthUser
+  account: AuthAccount
+}
+
+export interface AccountListItem {
+  id: string
+  name: string
+  disabled: number
+  created_at: string
+  updated_at: string
+  username: string | null
+  is_super_admin: number | null
+}
+
+export interface Credentials {
+  yxcapp_holder: string
+  yxcapp_cookie: string
+  aliyizhan_cookie: string
+  aliyizhan_equip_uuid: string
+}
+
 export const api = {
   // Auth
   checkSetup: () => request<{ hasAdmin: boolean }>('/auth/check'),
   setup: (username: string, password: string) =>
     request<{ message: string }>('/auth/setup', { method: 'POST', body: JSON.stringify({ username, password }) }),
   login: (username: string, password: string) =>
-    request<{ token: string; user: { id: string; username: string } }>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+    request<{ token: string; user: AuthUser; account: AuthAccount }>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  getMe: () => request<MeResponse>('/auth/me'),
+
+  // Accounts（超级管理员）
+  getAccounts: () => request<AccountListItem[]>('/accounts'),
+  createAccount: (data: { name: string; username: string; password: string }) =>
+    request<{ id: string; name: string; username: string }>('/accounts', { method: 'POST', body: JSON.stringify(data) }),
+  updateAccount: (id: string, name: string) =>
+    request<{ message: string }>(`/accounts/${id}`, { method: 'PUT', body: JSON.stringify({ name }) }),
+  resetAccountPassword: (id: string, password: string) =>
+    request<{ message: string }>(`/accounts/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ password }) }),
+  toggleAccountDisabled: (id: string) =>
+    request<{ disabled: boolean }>(`/accounts/${id}/toggle-disabled`, { method: 'POST', body: JSON.stringify({}) }),
+
+  // 第三方凭证设置（当前账号）
+  getCredentials: () => request<Credentials>('/settings/credentials'),
+  saveCredentials: (data: Credentials) =>
+    request<{ message: string }>('/settings/credentials', { method: 'PUT', body: JSON.stringify(data) }),
 
   // Shops
   getShops: () => request<Shop[]>('/shops'),

@@ -1,15 +1,11 @@
 import { Hono } from 'hono'
 import { decodeWxtResponse, postWxt, WXT_KEY, WXT_USER_AGENT } from '../utils/wxt'
 import { encrypt } from '../utils/crypto'
+import { buildYxcappHeaders } from '../utils/yxcapp'
+import { getYxcappCredentials } from '../utils/credentials'
+import type { RouteEnv } from '../utils/account'
 import { TRANSFER_DEFAULT_SERVICE_ID, TRANSFER_DEFAULT_TERM, TRANSFER_SERVICE_OPTIONS, TRANSFER_TERM_OPTIONS } from '../../../shared/src/index'
 import type { SourceShop, TransferRecord, TransferSourceProduct } from '../../../shared/src/index'
-
-type Env = { DB: D1Database }
-
-/** 目标账号 */
-const MY_UID = '79fdffdf554a48559b505e136a79d090'
-/** 硬编码会话（与 products.ts 同模式，失效时人工替换） */
-const YXCAPP_COOKIE = 'JSESSIONID=aa07b801-7111-4770-9939-64ce88359c6d'
 
 const GXHY_STORE_API = 'https://gxhy1688.com/myStore/myStoreInfoV2.action?marketCode=gz'
 const GXHY_LIST_API = 'https://gxhy1688.com/personProduct/getPersonProductByType.action?marketCode=gz'
@@ -20,11 +16,6 @@ const YXCAPP_UPLOAD_API = 'https://yxcapp.cn/fileUpload/upload.action'
 const YXCAPP_ATTACH_API = 'https://yxcapp.cn/personProduct/addPersonProductsWithLabel.action?marketCode=gz'
 const YXCAPP_STATUS_API = 'https://yxcapp.cn/personProduct/updateStatus.action?marketCode=gz'
 const YXCAPP_DELETE_API = 'https://yxcapp.cn/personProduct/deleteArray.action?marketCode=gz'
-
-const YXCAPP_JSON_HEADERS = {
-  'Content-Type': 'application/json;charset=UTF-8',
-  Cookie: YXCAPP_COOKIE,
-}
 
 /** yxcapp 明文 JSON 信封 */
 interface YxcEnvelope<T = unknown> {
@@ -61,12 +52,12 @@ interface TransferRecordRow {
   updated_at: string
 }
 
-const transfer = new Hono<{ Bindings: Env }>()
+const transfer = new Hono<RouteEnv>()
 
 /** 源商品行 → 统一形状（附本地搬运标记） */
-async function mapSourceItem(db: D1Database, row: VendorProductRow): Promise<TransferSourceProduct> {
-  const rec = await db.prepare('SELECT status FROM transfer_records WHERE source_code = ?')
-    .bind(row.code).first<{ status: string }>()
+async function mapSourceItem(db: D1Database, accountId: string, row: VendorProductRow): Promise<TransferSourceProduct> {
+  const rec = await db.prepare('SELECT status FROM transfer_records WHERE account_id = ? AND source_code = ?')
+    .bind(accountId, row.code).first<{ status: string }>()
   return {
     code: row.code,
     description: row.description || '',
@@ -95,10 +86,10 @@ async function fetchSourceDetail(code: string): Promise<VendorProductRow> {
 }
 
 /** yxcapp 明文 JSON POST */
-async function postYxc<T = unknown>(url: string, body: unknown): Promise<YxcEnvelope<T>> {
+async function postYxc<T = unknown>(url: string, body: unknown, headers: Record<string, string>): Promise<YxcEnvelope<T>> {
   const resp = await fetch(url, {
     method: 'POST',
-    headers: YXCAPP_JSON_HEADERS,
+    headers,
     body: JSON.stringify(body),
   })
   return await resp.json<YxcEnvelope<T>>()
@@ -107,25 +98,29 @@ async function postYxc<T = unknown>(url: string, body: unknown): Promise<YxcEnve
 // 历史店铺列表（含搬运成功数）
 transfer.get('/shops', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const result = await db.prepare(
     `SELECT s.uid, s.name, s.icon_url, s.last_used_at,
-       (SELECT COUNT(*) FROM transfer_records r WHERE r.source_uid = s.uid AND r.status = 'success') AS transfer_count
+       (SELECT COUNT(*) FROM transfer_records r WHERE r.account_id = ? AND r.source_uid = s.uid AND r.status = 'success') AS transfer_count
      FROM source_shops s
+     WHERE s.account_id = ?
      ORDER BY s.last_used_at DESC`
-  ).all<SourceShop>()
+  ).bind(accountId, accountId).all<SourceShop>()
   return c.json({ shops: result.results })
 })
 
 // 忘记店铺（不动搬运记录）
 transfer.delete('/shops/:uid', async (c) => {
   const db = c.env.DB
-  await db.prepare('DELETE FROM source_shops WHERE uid = ?').bind(c.req.param('uid')).run()
+  const accountId = c.get('accountId')
+  await db.prepare('DELETE FROM source_shops WHERE account_id = ? AND uid = ?').bind(accountId, c.req.param('uid')).run()
   return c.json({ message: '已删除' })
 })
 
 // 源店铺商品列表（店铺信息 + 商品代理，店铺首次浏览即入库）
 transfer.get('/source/list', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const uid = c.req.query('uid') || ''
   if (!uid) return c.json({ error: '请提供店铺 uid' }, 400)
 
@@ -149,9 +144,9 @@ transfer.get('/source/list', async (c) => {
     const iconUrl = storeEnv.data.user.iconUrl || ''
 
     await db.prepare(
-      `INSERT INTO source_shops (uid, name, icon_url) VALUES (?, ?, ?)
-       ON CONFLICT(uid) DO UPDATE SET name = ?, icon_url = ?, last_used_at = datetime('now')`
-    ).bind(uid, name, iconUrl, name, iconUrl).run()
+      `INSERT INTO source_shops (account_id, uid, name, icon_url) VALUES (?, ?, ?, ?)
+       ON CONFLICT(account_id, uid) DO UPDATE SET name = ?, icon_url = ?, last_used_at = datetime('now')`
+    ).bind(accountId, uid, name, iconUrl, name, iconUrl).run()
 
     // 标签过滤按 label_id（实测：labels:["3395367"]+type:1 命中 41 件，传名称返回 0）
     const listEnv = await postWxt<VendorProductRow[]>(GXHY_LIST_API, {
@@ -159,7 +154,7 @@ transfer.get('/source/list', async (c) => {
       labels: label ? [label] : [], type: label ? 1 : 0, returnCount: 1,
     })
     const rows = listEnv.data || []
-    const items = await Promise.all(rows.map((row) => mapSourceItem(db, row)))
+    const items = await Promise.all(rows.map((row) => mapSourceItem(db, accountId, row)))
 
     return c.json({
       shop: {
@@ -179,12 +174,13 @@ transfer.get('/source/list', async (c) => {
 // 源商品详情（搬运弹窗预览用）
 transfer.get('/source/detail', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const code = c.req.query('code') || ''
   if (!code) return c.json({ error: '请提供商品 code' }, 400)
 
   try {
     const product = await fetchSourceDetail(code)
-    return c.json({ product: await mapSourceItem(db, product) })
+    return c.json({ product: await mapSourceItem(db, accountId, product) })
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '上游接口请求失败' }, 502)
   }
@@ -192,10 +188,14 @@ transfer.get('/source/detail', async (c) => {
 
 // 自己账号标签（代查 yxcapp）
 transfer.get('/labels', async (c) => {
+  const creds = await getYxcappCredentials(c.env.DB, c.get('accountId'))
+  if (!creds.holder || !creds.cookie) {
+    return c.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, 400)
+  }
   const resp = await fetch(YXCAPP_LABELS_API, {
     method: 'POST',
-    headers: YXCAPP_JSON_HEADERS,
-    body: JSON.stringify({ uid: MY_UID }),
+    headers: buildYxcappHeaders(creds.cookie),
+    body: JSON.stringify({ uid: creds.holder }),
   })
   const json = await resp.json<YxcEnvelope<{ label_id: string; label_name: string; sort: number }[]>>()
   if (!json.success || !json.data) {
@@ -209,6 +209,7 @@ transfer.get('/labels', async (c) => {
 // 单件搬运：建品 → 逐图上传 → 挂标签 → 上架；失败自动清理半成品
 transfer.post('/', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const body = await c.req.json<{
     source_uid: string
     source_code: string
@@ -230,9 +231,15 @@ transfer.post('/', async (c) => {
   if (!TRANSFER_TERM_OPTIONS.some((o) => o.value === term)) return c.json({ error: `term 不合法：${String(body.term)}` }, 400)
   if (!TRANSFER_SERVICE_OPTIONS.some((o) => o.value === serviceId)) return c.json({ error: `service_id 不合法：${serviceId}` }, 400)
 
+  const creds = await getYxcappCredentials(db, accountId)
+  if (!creds.cookie) {
+    return c.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, 400)
+  }
+  const yxcHeaders = buildYxcappHeaders(creds.cookie)
+
   // 去重：已有成功记录且未强制 → 409
-  const existing = await db.prepare('SELECT * FROM transfer_records WHERE source_code = ?')
-    .bind(body.source_code).first<TransferRecordRow>()
+  const existing = await db.prepare('SELECT * FROM transfer_records WHERE account_id = ? AND source_code = ?')
+    .bind(accountId, body.source_code).first<TransferRecordRow>()
   if (existing && existing.status === 'success' && !body.force) {
     return c.json({
       error: `该商品已搬运过（新编码 ${existing.new_code}），强制重搬请传 force`,
@@ -255,20 +262,20 @@ transfer.post('/', async (c) => {
 
   // 建待处理记录（重搬复用同一行覆盖）
   await db.prepare(
-    `INSERT INTO transfer_records (source_code, source_uid, price, labels, status)
-     VALUES (?, ?, ?, ?, 'pending')
-     ON CONFLICT(source_code) DO UPDATE SET
+    `INSERT INTO transfer_records (account_id, source_code, source_uid, price, labels, status)
+     VALUES (?, ?, ?, ?, ?, 'pending')
+     ON CONFLICT(account_id, source_code) DO UPDATE SET
        source_uid = excluded.source_uid, price = excluded.price, labels = excluded.labels,
        status = 'pending', error = NULL, new_pid = '', new_code = '', updated_at = datetime('now')`
-  ).bind(body.source_code, body.source_uid, body.price, JSON.stringify(labels)).run()
+  ).bind(accountId, body.source_code, body.source_uid, body.price, JSON.stringify(labels)).run()
 
   const finish = async (status: string, patch: { new_pid?: string; new_code?: string; error?: string }) => {
     await db.prepare(
       `UPDATE transfer_records SET status = ?, new_pid = ?, new_code = ?, error = ?, updated_at = datetime('now')
-       WHERE source_code = ?`
-    ).bind(status, patch.new_pid || '', patch.new_code || '', patch.error ?? null, body.source_code).run()
-    return db.prepare('SELECT * FROM transfer_records WHERE source_code = ?')
-      .bind(body.source_code).first<TransferRecordRow>()
+       WHERE account_id = ? AND source_code = ?`
+    ).bind(status, patch.new_pid || '', patch.new_code || '', patch.error ?? null, accountId, body.source_code).run()
+    return db.prepare('SELECT * FROM transfer_records WHERE account_id = ? AND source_code = ?')
+      .bind(accountId, body.source_code).first<TransferRecordRow>()
   }
 
   let pid = ''
@@ -290,7 +297,7 @@ transfer.post('/', async (c) => {
       term,
       tid: '',
       address: detail.address || '',
-    })
+    }, yxcHeaders)
     if (!add.success || !add.data?.pid) {
       throw new Error(add.msg || '创建商品失败')
     }
@@ -308,19 +315,19 @@ transfer.post('/', async (c) => {
       fd.append('pid', pid)
       fd.append('authorizedCode', authorizedCode)
       fd.append('pc_private_product_flag', 'true')
-      const up = await fetch(YXCAPP_UPLOAD_API, { method: 'POST', headers: { Cookie: YXCAPP_COOKIE }, body: fd })
+      const up = await fetch(YXCAPP_UPLOAD_API, { method: 'POST', headers: { Cookie: creds.cookie }, body: fd })
         .then((r) => r.json<YxcEnvelope>())
       if (!up.success) throw new Error(up.msg || `第 ${i} 张图片上传失败`)
     }
 
     // 3. 挂标签（addProduct 的 labels 参数无效，必须走专用端点）
     if (labels.length > 0) {
-      const attach = await postYxc(YXCAPP_ATTACH_API, { label: labels, product: [pid] })
+      const attach = await postYxc(YXCAPP_ATTACH_API, { label: labels, product: [pid] }, yxcHeaders)
       if (!attach.success) throw new Error(attach.msg || '挂标签失败')
     }
 
     // 4. 上架（不调则商品不可见）
-    const status = await postYxc(YXCAPP_STATUS_API, { id: pid, status: '1' })
+    const status = await postYxc(YXCAPP_STATUS_API, { id: pid, status: '1' }, yxcHeaders)
     if (!status.success) throw new Error(status.msg || '上架失败')
 
     const row = await finish('success', { new_pid: pid, new_code: add.data.productCode })
@@ -330,7 +337,7 @@ transfer.post('/', async (c) => {
     // 已建品 → 删半成品；未建品（addProduct 失败）→ 无需清理
     if (pid) {
       try {
-        await postYxc(YXCAPP_DELETE_API, [pid])
+        await postYxc(YXCAPP_DELETE_API, [pid], yxcHeaders)
       } catch { /* 清理尽力而为，不掩盖原始错误 */ }
     }
     const row = await finish('failed_cleaned', { error: message })

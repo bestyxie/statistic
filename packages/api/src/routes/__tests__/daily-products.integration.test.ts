@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import productsRoutes from '../products'
+import { fetchWithAccount } from './helpers'
 import { createInMemoryD1, type LocalD1 } from '../../local-db'
 
 const API_URL = 'https://yxcapp.cn/personProduct/getPersonProductByLabelAndKeyword.action'
@@ -41,7 +42,7 @@ describe('POST /products/daily', () => {
   })
 
   const call = (body: Record<string, unknown> = {}, database: LocalD1 = db) =>
-    productsRoutes.fetch(new Request('http://localhost/daily', {
+    fetchWithAccount(productsRoutes, new Request('http://localhost/daily', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

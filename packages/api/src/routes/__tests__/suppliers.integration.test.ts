@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import suppliersRoutes from '../suppliers'
+import { fetchWithAccount } from './helpers'
 import { createInMemoryD1, type LocalD1 } from '../../local-db'
 
 interface SupplyLink {
@@ -30,13 +31,13 @@ async function seedFixture(db: LocalD1): Promise<void> {
 }
 
 async function fetchAllProducts(db: LocalD1, query: string): Promise<{ status: number; items: SupplyLink[] }> {
-  const res = await suppliersRoutes.fetch(new Request(`http://localhost/all-products?${query}`), { DB: db })
+  const res = await fetchWithAccount(suppliersRoutes, new Request(`http://localhost/all-products?${query}`), { DB: db })
   const body = await res.json() as SupplyLink[]
   return { status: res.status, items: Array.isArray(body) ? body : [] }
 }
 
 async function linkBatch(db: LocalD1, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await suppliersRoutes.fetch(
+  const res = await fetchWithAccount(suppliersRoutes, 
     new Request('http://localhost/link-batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

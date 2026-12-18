@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import productsRoutes from '../products'
+import { fetchWithAccount } from './helpers'
 import { createInMemoryD1, type LocalD1 } from '../../local-db'
 import type { PriceCompareItem } from '@statistic/shared'
 
@@ -21,7 +22,7 @@ function gxhyBody(sortList: GxhyItem[] | null): string {
 }
 
 async function callCompare(db: LocalD1, productId: string) {
-  return productsRoutes.fetch(new Request(`http://localhost/${productId}/price-compare`, { method: 'POST' }), { DB: db })
+  return fetchWithAccount(productsRoutes, new Request(`http://localhost/${productId}/price-compare`, { method: 'POST' }), { DB: db })
 }
 
 describe('POST /products/:id/price-compare', () => {
@@ -171,7 +172,7 @@ describe('POST /products/price-compare（源站商品按图直比，不入库）
   })
 
   async function callByImage(body: unknown) {
-    return productsRoutes.fetch(new Request('http://localhost/price-compare', {
+    return fetchWithAccount(productsRoutes, new Request('http://localhost/price-compare', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }), { DB: db })
   }

@@ -5,6 +5,7 @@ import { ImagePreviewProvider } from './mobile/MobileImagePreview'
 
 interface LayoutProps {
   onLogout: () => void
+  isSuperAdmin?: boolean
   children: React.ReactNode
 }
 
@@ -20,10 +21,12 @@ const navItems = [
   { to: '/suppliers', label: '供应商' },
   { to: '/data-entry', label: '数据录入' },
   { to: '/stats', label: '数据查询' },
+  { to: '/settings', label: '凭证设置' },
 ]
 
-export default function Layout({ onLogout, children }: LayoutProps) {
+export default function Layout({ onLogout, isSuperAdmin = false, children }: LayoutProps) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const items = isSuperAdmin ? [...navItems, { to: '/accounts', label: '账号管理' }] : navItems
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -33,7 +36,7 @@ export default function Layout({ onLogout, children }: LayoutProps) {
           <span className="text-lg font-bold text-gray-800">电商统计</span>
         </div>
         <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-          {navItems.map((item) => (
+          {items.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -87,7 +90,7 @@ export default function Layout({ onLogout, children }: LayoutProps) {
         {/* Mobile dropdown menu */}
         {menuOpen && (
           <div className="border-t border-gray-100 bg-white pb-2">
-            {navItems.map((item) => (
+            {items.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}

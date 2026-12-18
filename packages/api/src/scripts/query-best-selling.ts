@@ -1,14 +1,23 @@
 import CryptoJS from 'crypto-js'
 
-const URL =
-  'https://gz.aliyizhan.com/visitor/queryBestSellingByConditionV2.action?marketCode=gz&equipUUID=d6d91048-0b2d-3907-87f3-2807aeb5cc9a'
+export interface AliyizhanCredentials {
+  cookie: string
+  equipUuid: string
+}
 
-const HEADERS: Record<string, string> = {
+const BASE_HEADERS: Record<string, string> = {
   'user-agent':
     'Mozilla/5.0 (Linux; Android 12; ANA-AN00 Build/HUAWEIANA-AN00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/99.0.4844.88 Mobile Safari/537.36 okhttp gxhy/3.2.8',
-  cookie: 'JSESSIONID=81c44213-dfd9-49a0-8dda-6b8fe87bbe72;',
   'content-type': 'application/json; charset=UTF-8',
   accept: 'application/json, text/plain, */*',
+}
+
+function headersFor(creds: AliyizhanCredentials): Record<string, string> {
+  return { ...BASE_HEADERS, cookie: creds.cookie }
+}
+
+function withEquip(base: string, creds: AliyizhanCredentials): string {
+  return `${base}${base.includes('?') ? '&' : '?'}equipUUID=${encodeURIComponent(creds.equipUuid)}`
 }
 
 const DEFAULT_KEY = 'wxtdefgabcdawn12'
@@ -29,7 +38,7 @@ export interface QueryParams {
   pageSize?: number
 }
 
-export async function queryBestSelling(params: QueryParams) {
+export async function queryBestSelling(params: QueryParams, creds: AliyizhanCredentials) {
   const body = {
     pageIndex: params.pageIndex,
     searchType: params.searchType ?? 1,
@@ -37,11 +46,14 @@ export async function queryBestSelling(params: QueryParams) {
     pageSize: params.pageSize ?? 30,
   }
 
-  const resp = await fetch(URL, {
-    method: 'POST',
-    headers: HEADERS,
-    body: JSON.stringify(body),
-  })
+  const resp = await fetch(
+    withEquip('https://gz.aliyizhan.com/visitor/queryBestSellingByConditionV2.action?marketCode=gz', creds),
+    {
+      method: 'POST',
+      headers: headersFor(creds),
+      body: JSON.stringify(body),
+    },
+  )
 
   const text = await resp.text()
 
@@ -53,9 +65,6 @@ export async function queryBestSelling(params: QueryParams) {
 }
 
 // --- 查询商品访客列表 ---
-const VISITOR_URL =
-  'https://gz.aliyizhan.com/visitor/queryProductVisitorList.action?equipUUID=d6d91048-0b2d-3907-87f3-2807aeb5cc9a'
-
 export interface VisitorQueryParams {
   /** 商品 code (sku) */
   visitorValue: string
@@ -65,7 +74,7 @@ export interface VisitorQueryParams {
   searchType?: number
 }
 
-export async function queryProductVisitors(params: VisitorQueryParams) {
+export async function queryProductVisitors(params: VisitorQueryParams, creds: AliyizhanCredentials) {
   const body = {
     pager: { pageIndex: 0 },
     searchType: params.searchType ?? 1,
@@ -73,11 +82,14 @@ export async function queryProductVisitors(params: VisitorQueryParams) {
     visitorValue: params.visitorValue,
   }
 
-  const resp = await fetch(VISITOR_URL, {
-    method: 'POST',
-    headers: HEADERS,
-    body: JSON.stringify(body),
-  })
+  const resp = await fetch(
+    withEquip('https://gz.aliyizhan.com/visitor/queryProductVisitorList.action', creds),
+    {
+      method: 'POST',
+      headers: headersFor(creds),
+      body: JSON.stringify(body),
+    },
+  )
 
   const text = await resp.text()
 
@@ -89,10 +101,10 @@ export async function queryProductVisitors(params: VisitorQueryParams) {
 }
 
 // --- 通用请求函数 ---
-async function postAndDecode(url: string, body: unknown) {
+async function postAndDecode(url: string, body: unknown, creds: AliyizhanCredentials) {
   const resp = await fetch(url, {
     method: 'POST',
-    headers: HEADERS,
+    headers: headersFor(creds),
     body: JSON.stringify(body),
   })
 
@@ -106,48 +118,47 @@ async function postAndDecode(url: string, body: unknown) {
 }
 
 // --- 查询昨日店铺所有访客列表 ---
-const CUSTOMER_VIEW_URL =
-  'https://gz.aliyizhan.com/visitor/queryCustomerViewByConditionV2.action?marketCode=gz&equipUUID=d6d91048-0b2d-3907-87f3-2807aeb5cc9a'
-
 export async function queryCustomerViewByCondition(params: {
   pageIndex: number
   searchType?: number
   searchDay?: number
   pageSize?: number
-}) {
-  return postAndDecode(CUSTOMER_VIEW_URL, {
-    pageIndex: params.pageIndex,
-    searchType: params.searchType ?? 1,
-    searchDay: params.searchDay ?? 1,
-    pageSize: params.pageSize ?? 30,
-  })
+}, creds: AliyizhanCredentials) {
+  return postAndDecode(
+    withEquip('https://gz.aliyizhan.com/visitor/queryCustomerViewByConditionV2.action?marketCode=gz', creds),
+    {
+      pageIndex: params.pageIndex,
+      searchType: params.searchType ?? 1,
+      searchDay: params.searchDay ?? 1,
+      pageSize: params.pageSize ?? 30,
+    },
+    creds,
+  )
 }
 
 // --- 查询单个访客浏览的商品列表 ---
-const VISITOR_RECORD_URL =
-  'https://gz.aliyizhan.com/visitor/queryVisitorRecordByUidV2.action?marketCode=gz&equipUUID=d6d91048-0b2d-3907-87f3-2807aeb5cc9a'
-
 export async function queryVisitorRecordByUid(params: {
   visitorUid: string
   searchDay?: number
   searchType?: number
   pageIndex?: number
-}) {
-  return postAndDecode(VISITOR_RECORD_URL, {
-    pageIndex: params.pageIndex ?? 0,
-    searchType: params.searchType ?? 1,
-    visitorUid: params.visitorUid,
-    searchDay: params.searchDay ?? 1,
-  })
+}, creds: AliyizhanCredentials) {
+  return postAndDecode(
+    withEquip('https://gz.aliyizhan.com/visitor/queryVisitorRecordByUidV2.action?marketCode=gz', creds),
+    {
+      pageIndex: params.pageIndex ?? 0,
+      searchType: params.searchType ?? 1,
+      visitorUid: params.visitorUid,
+      searchDay: params.searchDay ?? 1,
+    },
+    creds,
+  )
 }
 
 // --- 查询商品详情（获取价格） ---
-const PRODUCT_DETAIL_URL =
-  'https://gz.aliyizhan.com/personProduct/productPrivateDetailsV2.action?marketCode=gz&equipUUID=d6d91048-0b2d-3907-87f3-2807aeb5cc9a'
-
-export async function queryProductDetail(pid: string) {
-  const url = `${PRODUCT_DETAIL_URL}&pid=${pid}`
-  const resp = await fetch(url, { method: 'GET', headers: HEADERS })
+export async function queryProductDetail(pid: string, creds: AliyizhanCredentials) {
+  const url = `${withEquip('https://gz.aliyizhan.com/personProduct/productPrivateDetailsV2.action?marketCode=gz', creds)}&pid=${encodeURIComponent(pid)}`
+  const resp = await fetch(url, { method: 'GET', headers: headersFor(creds) })
   const text = await resp.text()
 
   // 响应可能是明文 JSON 或加密的，先尝试 JSON 解析，失败则解密

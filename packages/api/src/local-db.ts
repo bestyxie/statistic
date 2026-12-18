@@ -409,10 +409,235 @@ export class LocalD1 implements D1Database {
       this.dirty = true
     }
 
+    // Migrate: 账号隔离（accounts、admin_users 归属、业务表 account_id 及唯一约束重建）
+    this.migrateAccounts()
+
     // Auto-save every 5 seconds if dirty（仅持久化模式）
     if (this.dbPath) {
       setInterval(() => { if (this.dirty) this.save() }, 5000)
     }
+  }
+
+  private tableExists(name: string): boolean {
+    const r = this.db.exec(`SELECT name FROM sqlite_master WHERE type='table' AND name='${name}'`)
+    return r.length > 0 && r[0].values.length > 0
+  }
+
+  private columnExists(table: string, column: string): boolean {
+    if (!this.tableExists(table)) return false
+    const r = this.db.exec(`PRAGMA table_info('${table}')`)
+    return r.length > 0 && r[0].values.some((row: unknown[]) => row[1] === column)
+  }
+
+  private migrateAccounts(): void {
+    let changed = false
+
+    if (!this.tableExists('accounts')) {
+      this.db.run(`
+        CREATE TABLE accounts (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          disabled INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT DEFAULT (datetime('now')),
+          updated_at TEXT DEFAULT (datetime('now'))
+        )
+      `)
+      changed = true
+    }
+    this.db.run("INSERT OR IGNORE INTO accounts (id, name) VALUES ('default', '默认账号')")
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS account_credentials (
+        account_id TEXT PRIMARY KEY,
+        yxcapp_holder TEXT NOT NULL DEFAULT '',
+        yxcapp_cookie TEXT NOT NULL DEFAULT '',
+        aliyizhan_cookie TEXT NOT NULL DEFAULT '',
+        aliyizhan_equip_uuid TEXT NOT NULL DEFAULT '',
+        updated_at TEXT DEFAULT (datetime('now')),
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+      )
+    `)
+    this.db.run(`
+      INSERT OR IGNORE INTO account_credentials (account_id, yxcapp_holder, yxcapp_cookie, aliyizhan_cookie, aliyizhan_equip_uuid)
+      VALUES (
+        'default',
+        '79fdffdf554a48559b505e136a79d090',
+        'JSESSIONID=aa07b801-7111-4770-9939-64ce88359c6d',
+        'JSESSIONID=81c44213-dfd9-49a0-8dda-6b8fe87bbe72',
+        'd6d91048-0b2d-3907-87f3-2807aeb5cc9a'
+      )
+    `)
+
+    if (this.tableExists('admin_users')) {
+      if (!this.columnExists('admin_users', 'account_id')) {
+        this.db.run("ALTER TABLE admin_users ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'")
+        changed = true
+      }
+      if (!this.columnExists('admin_users', 'is_super_admin')) {
+        this.db.run('ALTER TABLE admin_users ADD COLUMN is_super_admin INTEGER NOT NULL DEFAULT 0')
+        this.db.run("UPDATE admin_users SET is_super_admin = 1 WHERE id = (SELECT id FROM admin_users ORDER BY created_at ASC LIMIT 1)")
+        changed = true
+      }
+      this.db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_users_account ON admin_users(account_id)')
+    }
+
+    const simpleTables = [
+      'shops', 'products', 'daily_shop_stats', 'daily_product_stats',
+      'product_visitor_relations', 'transactions', 'refunds', 'suppliers',
+      'product_suppliers', 'purchase_records', 'product_notes',
+    ]
+    for (const table of simpleTables) {
+      if (this.tableExists(table) && !this.columnExists(table, 'account_id')) {
+        this.db.run(`ALTER TABLE ${table} ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'`)
+        changed = true
+      }
+    }
+
+    const rebuildVisitors = this.tableExists('visitors') && !this.columnExists('visitors', 'account_id')
+    const rebuildSourceShops = this.tableExists('source_shops') && !this.columnExists('source_shops', 'account_id')
+    const rebuildTransferRecords = this.tableExists('transfer_records') && !this.columnExists('transfer_records', 'account_id')
+    const rebuildLabels = this.tableExists('product_labels') && !this.columnExists('product_labels', 'account_id')
+    const rebuildLabelRelations = this.tableExists('product_label_relations') && !this.columnExists('product_label_relations', 'account_id')
+
+    if (rebuildVisitors || rebuildSourceShops || rebuildTransferRecords || rebuildLabels || rebuildLabelRelations) {
+      this.db.run('PRAGMA foreign_keys = OFF')
+
+      if (rebuildVisitors) {
+        this.db.run(`
+          CREATE TABLE visitors_new (
+            id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL DEFAULT 'default',
+            ext_visitor_id TEXT NOT NULL,
+            nick_name TEXT DEFAULT '',
+            icon_url TEXT DEFAULT '',
+            city_name TEXT DEFAULT '',
+            description TEXT DEFAULT '',
+            first_seen_at TEXT DEFAULT (datetime('now')),
+            updated_at TEXT DEFAULT (datetime('now')),
+            UNIQUE(account_id, ext_visitor_id)
+          )
+        `)
+        this.db.run(`
+          INSERT INTO visitors_new (id, account_id, ext_visitor_id, nick_name, icon_url, city_name, description, first_seen_at, updated_at)
+          SELECT id, 'default', ext_visitor_id, nick_name, icon_url, city_name, description, first_seen_at, updated_at FROM visitors
+        `)
+        this.db.run('DROP TABLE visitors')
+        this.db.run('ALTER TABLE visitors_new RENAME TO visitors')
+      }
+
+      if (rebuildSourceShops) {
+        this.db.run(`
+          CREATE TABLE source_shops_new (
+            account_id TEXT NOT NULL DEFAULT 'default',
+            uid TEXT NOT NULL,
+            name TEXT NOT NULL,
+            icon_url TEXT DEFAULT '',
+            last_used_at TEXT NOT NULL DEFAULT (datetime('now')),
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (account_id, uid)
+          )
+        `)
+        this.db.run(`
+          INSERT INTO source_shops_new (account_id, uid, name, icon_url, last_used_at, created_at)
+          SELECT 'default', uid, name, icon_url, last_used_at, created_at FROM source_shops
+        `)
+        this.db.run('DROP TABLE source_shops')
+        this.db.run('ALTER TABLE source_shops_new RENAME TO source_shops')
+      }
+
+      if (rebuildTransferRecords) {
+        this.db.run(`
+          CREATE TABLE transfer_records_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id TEXT NOT NULL DEFAULT 'default',
+            source_code TEXT NOT NULL,
+            source_uid TEXT NOT NULL,
+            new_pid TEXT DEFAULT '',
+            new_code TEXT DEFAULT '',
+            price INTEGER NOT NULL,
+            labels TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'pending',
+            error TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(account_id, source_code)
+          )
+        `)
+        this.db.run(`
+          INSERT INTO transfer_records_new (id, account_id, source_code, source_uid, new_pid, new_code, price, labels, status, error, created_at, updated_at)
+          SELECT id, 'default', source_code, source_uid, new_pid, new_code, price, labels, status, error, created_at, updated_at FROM transfer_records
+        `)
+        this.db.run('DROP TABLE transfer_records')
+        this.db.run('ALTER TABLE transfer_records_new RENAME TO transfer_records')
+      }
+
+      if (rebuildLabels) {
+        this.db.run(`
+          CREATE TABLE product_labels_new (
+            account_id TEXT NOT NULL DEFAULT 'default',
+            label_id TEXT NOT NULL,
+            label_name TEXT NOT NULL,
+            sort INTEGER DEFAULT 0,
+            uid TEXT DEFAULT '',
+            product_count INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT (datetime('now')),
+            updated_at TEXT DEFAULT (datetime('now')),
+            PRIMARY KEY (account_id, label_id)
+          )
+        `)
+        this.db.run(`
+          INSERT INTO product_labels_new (account_id, label_id, label_name, sort, uid, product_count, created_at, updated_at)
+          SELECT 'default', label_id, label_name, sort, uid, product_count, created_at, updated_at FROM product_labels
+        `)
+      }
+
+      if (rebuildLabelRelations) {
+        this.db.run(`
+          CREATE TABLE product_label_relations_new (
+            id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL DEFAULT 'default',
+            product_id TEXT NOT NULL,
+            label_id TEXT NOT NULL,
+            created_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+            FOREIGN KEY (account_id, label_id) REFERENCES product_labels(account_id, label_id) ON DELETE CASCADE,
+            UNIQUE(product_id, label_id)
+          )
+        `)
+        this.db.run(`
+          INSERT INTO product_label_relations_new (id, account_id, product_id, label_id, created_at)
+          SELECT id, 'default', product_id, label_id, created_at FROM product_label_relations
+        `)
+      }
+
+      if (rebuildLabelRelations) this.db.run('DROP TABLE product_label_relations')
+      if (rebuildLabels) this.db.run('DROP TABLE product_labels')
+      if (rebuildLabels) this.db.run('ALTER TABLE product_labels_new RENAME TO product_labels')
+      if (rebuildLabelRelations) this.db.run('ALTER TABLE product_label_relations_new RENAME TO product_label_relations')
+
+      this.db.run('PRAGMA foreign_keys = ON')
+      changed = true
+    }
+
+    this.db.run(`
+      CREATE INDEX IF NOT EXISTS idx_shops_account ON shops(account_id);
+      CREATE INDEX IF NOT EXISTS idx_products_account_shop ON products(account_id, shop_id);
+      CREATE INDEX IF NOT EXISTS idx_daily_shop_stats_account_date ON daily_shop_stats(account_id, date);
+      CREATE INDEX IF NOT EXISTS idx_daily_product_stats_account_date ON daily_product_stats(account_id, date);
+      CREATE INDEX IF NOT EXISTS idx_visitors_account ON visitors(account_id);
+      CREATE INDEX IF NOT EXISTS idx_product_visitor_relations_account_date ON product_visitor_relations(account_id, date);
+      CREATE INDEX IF NOT EXISTS idx_transactions_account_date ON transactions(account_id, date);
+      CREATE INDEX IF NOT EXISTS idx_refunds_account ON refunds(account_id);
+      CREATE INDEX IF NOT EXISTS idx_suppliers_account ON suppliers(account_id);
+      CREATE INDEX IF NOT EXISTS idx_product_suppliers_account ON product_suppliers(account_id);
+      CREATE INDEX IF NOT EXISTS idx_purchase_records_account ON purchase_records(account_id);
+      CREATE INDEX IF NOT EXISTS idx_product_labels_account ON product_labels(account_id);
+      CREATE INDEX IF NOT EXISTS idx_product_label_relations_account ON product_label_relations(account_id);
+      CREATE INDEX IF NOT EXISTS idx_product_notes_account ON product_notes(account_id);
+      CREATE INDEX IF NOT EXISTS idx_source_shops_account ON source_shops(account_id);
+      CREATE INDEX IF NOT EXISTS idx_transfer_records_account ON transfer_records(account_id);
+    `)
+
+    if (changed) this.dirty = true
   }
 
   prepare(sql: string): D1PreparedStatement {
