@@ -1,37 +1,12 @@
-import CryptoJS from 'crypto-js'
-import type { Shop, Product, ProductNote, DashboardData, ExternalProduct, ExternalData, Visitor, ProductLabel, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem, PriceCompareResult, DailyProductsResult, SourceShop, TransferSourceProduct, TransferShopLabel, TransferLabel, TransferResult } from '@statistic/shared'
+import type { Shop, Product, ProductNote, DashboardData, Visitor, ProductLabel, LabelProductStat, LabelSalesItem, LabelSalesProduct, LabelTrendItem, LabelTxTrendItem, PriceCompareResult, DailyProductsResult, SourceShop, TransferSourceProduct, TransferShopLabel, TransferLabel, TransferResult } from '@statistic/shared'
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api'
-const ENCRYPT_KEY = 'wxtdefgabcdawn12'
 
 // 全局导航回调，用于处理 401 跳转
 let navigateToLogin: (() => void) | null = null
 
 export function setNavigateToLogin(fn: () => void) {
   navigateToLogin = fn
-}
-
-// --- AES-128-ECB decrypt (crypto-js, works in browser) ---
-
-function aesDecrypt(base64Str: string, keyStr: string): string {
-  const key = CryptoJS.enc.Utf8.parse(keyStr)
-  const decrypted = CryptoJS.AES.decrypt(base64Str, key, {
-    mode: CryptoJS.mode.ECB,
-    padding: CryptoJS.pad.Pkcs7,
-  })
-  return decrypted.toString(CryptoJS.enc.Utf8)
-}
-
-export function decryptData(encryptedBase64: string): { vroList: ExternalProduct[]; totalVisitors: number; raw: ExternalData } {
-  const raw = aesDecrypt(encryptedBase64, ENCRYPT_KEY)
-  const parsed: ExternalData = JSON.parse(raw)
-
-  if (!parsed.success || !parsed.data?.vroList?.length) {
-    throw new Error('数据格式异常：success 不为 true 或 vroList 为空')
-  }
-
-  const totalVisitors = parsed.data.vroList.reduce((sum, item) => sum + (item.productVisitorNum || 0), 0)
-  return { vroList: parsed.data.vroList, totalVisitors, raw: parsed }
 }
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -271,8 +246,6 @@ export const api = {
         sortOrder && `sort_order=${sortOrder}`,
       ].filter(Boolean).join('&')}`,
     ),
-  importData: (data: ExternalData, shopId: string, date: string) =>
-    request<{ message: string; imported_products: number; total_visitors: number }>('/stats/import', { method: 'POST', body: JSON.stringify({ data, shop_id: shopId, date }) }),
   getProductStats: (productId: string, start?: string, end?: string) =>
     request<{ product: Product; stats: { date: string; view_count: number; viewer_count: number; tx_count: number }[] }>(`/stats/product/${productId}${start || end ? `?start=${start || ''}&end=${end || ''}` : ''}`),
 
