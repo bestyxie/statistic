@@ -32,6 +32,7 @@ function srcItem(overrides: Partial<TransferSourceProduct> = {}): TransferSource
     media_type: 0,
     is_video: false,
     pics: ['http://img/0.jpg'],
+    created_time: null,
     source_uid: 'uid-a',
     transferred: false,
     ...overrides,

@@ -393,6 +393,8 @@ export interface TransferSourceProduct {
   /** media_type === 1 时为 true，前端据此禁用搬运按钮 */
   is_video: boolean
   pics: string[]
+  /** 商品上架时间（毫秒时间戳，已修正上游 +200 年偏移；缺失为 null） */
+  created_time: number | null
   /** 归属源店铺 uid（详情行 userCode，可能为空） */
   source_uid: string
   /** 本地已有成功搬运记录 */

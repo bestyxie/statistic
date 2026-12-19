@@ -45,6 +45,13 @@ function PaginationBar({ page, hasMore, onFirst, onPrev, onNext }: PaginationBar
   )
 }
 
+function formatDate(ts: number): string {
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 /** 源店铺商品网格：搜索、标签筛选、翻页、多选、单件/批量搬运入口 */
 export default function SourceProductGrid({
   items, loading, error, keyword, onKeywordChange, onSearch,
@@ -117,6 +124,9 @@ export default function SourceProductGrid({
                   )}
                 </div>
                 <p className="text-xs text-gray-600 line-clamp-2 min-h-[2rem]">{p.description || '-'}</p>
+                {p.created_time !== null && (
+                  <p className="text-xs text-gray-400" title="商品上架时间">上架 {formatDate(p.created_time)}</p>
+                )}
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium text-gray-800">{p.price === null ? '—' : `¥${p.price}`}</span>
                   <span className="text-xs text-gray-400">{p.picture_count} 张</span>

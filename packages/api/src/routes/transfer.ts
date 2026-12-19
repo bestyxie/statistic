@@ -35,7 +35,17 @@ interface VendorProductRow {
   address?: string
   res?: string
   userCode?: string
+  createdTime?: number | null
   pics?: { picList?: string[] } | null
+}
+
+/** 源站列表/详情的 createdTime 比真实时间多 200 年（实测 2026-11-30 返回 2226-11-30）；2100 年后的减回，兼容上游修复 */
+function normalizeCreatedTime(ts: number | null | undefined): number | null {
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) return null
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return null
+  if (d.getUTCFullYear() >= 2100) d.setUTCFullYear(d.getUTCFullYear() - 200)
+  return d.getTime()
 }
 
 interface TransferRecordRow {
@@ -66,6 +76,7 @@ async function mapSourceItem(db: D1Database, accountId: string, row: VendorProdu
     media_type: row.mediaType || 0,
     is_video: row.mediaType === 1,
     pics: row.pics?.picList || [],
+    created_time: normalizeCreatedTime(row.createdTime),
     source_uid: row.userCode || '',
     transferred: rec?.status === 'success',
   }

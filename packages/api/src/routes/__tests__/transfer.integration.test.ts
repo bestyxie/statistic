@@ -45,6 +45,7 @@ function sourceRow(overrides: Record<string, unknown> = {}) {
     mediaType: 0,
     address: '微商相册',
     userCode: SRC_UID,
+    createdTime: 8107367806000,
     pics: { picList: ['http://img/0.jpg', 'http://img/1.jpg'] },
     ...overrides,
   }
@@ -133,7 +134,11 @@ describe('GET /transfer/source/list', () => {
   it('拉店铺信息 + 加密请求商品列表，店铺入库，条目带搬运标记', async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === GXHY_STORE) return storeResp()
-      if (url === GXHY_LIST) return wxtResp({ success: true, data: [sourceRow(), sourceRow({ code: '222', mediaType: 1 })] })
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
+        sourceRow(),
+        sourceRow({ code: '222', mediaType: 1, createdTime: null }),
+        sourceRow({ code: '333', createdTime: Date.UTC(2026, 0, 2) }),
+      ] })
       throw new Error('unexpected ' + url)
     })
     await db.prepare("INSERT INTO transfer_records (source_code, source_uid, price, status) VALUES ('1259736886', ?, 100, 'success')").bind(SRC_UID).run()
@@ -153,9 +158,13 @@ describe('GET /transfer/source/list', () => {
         { label_id: '4190391', label_name: '路易威登', label_url: 'http://label/2.jpg', sort: 1 },
       ],
     })
-    expect(body.items).toHaveLength(2)
-    expect(body.items[0]).toMatchObject({ code: '1259736886', transferred: true, is_video: false, price: 888, picture_count: 2, source_uid: SRC_UID })
-    expect(body.items[1]).toMatchObject({ code: '222', transferred: false, is_video: true })
+    expect(body.items).toHaveLength(3)
+    expect(body.items[0]).toMatchObject({
+      code: '1259736886', transferred: true, is_video: false, price: 888, picture_count: 2,
+      source_uid: SRC_UID, created_time: Date.UTC(2026, 10, 30, 6, 36, 46),
+    })
+    expect(body.items[1]).toMatchObject({ code: '222', transferred: false, is_video: true, created_time: null })
+    expect(body.items[2]).toMatchObject({ code: '333', created_time: Date.UTC(2026, 0, 2) })
 
     // 店铺已入库
     const shop = await db.prepare('SELECT name, icon_url FROM source_shops WHERE uid = ?').bind(SRC_UID).first<{ name: string; icon_url: string }>()
@@ -245,6 +254,7 @@ describe('GET /transfer/source/detail', () => {
       code: '1259736886', price: 888, picture_count: 2,
       pics: ['http://img/0.jpg', 'http://img/1.jpg'],
       source_uid: SRC_UID, transferred: false,
+      created_time: Date.UTC(2026, 10, 30, 6, 36, 46),
     })
 
     // 详情 GET 也带 User-Agent（无 UA 会被 gxhy1688 打 500）

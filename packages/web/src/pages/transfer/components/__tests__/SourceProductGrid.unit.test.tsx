@@ -23,6 +23,7 @@ function item(overrides: Partial<TransferSourceProduct> = {}): TransferSourcePro
     media_type: 0,
     is_video: false,
     pics: ['http://img/0.jpg', 'http://img/1.jpg'],
+    created_time: new Date(2026, 10, 30, 12).getTime(),
     source_uid: 'uid-a',
     transferred: false,
     ...overrides,
@@ -31,7 +32,10 @@ function item(overrides: Partial<TransferSourceProduct> = {}): TransferSourcePro
 
 function setupProps(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> = {}) {
   return {
-    items: [item(), item({ code: '222', description: '第二个商品', price: 66, picture_count: 3 })],
+    items: [
+      item(),
+      item({ code: '222', description: '第二个商品', price: 66, picture_count: 3, created_time: new Date(2026, 10, 29, 12).getTime() }),
+    ],
     loading: false,
     error: '',
     keyword: '',
@@ -59,12 +63,19 @@ function setup(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> = {})
 }
 
 describe('SourceProductGrid', () => {
-  it('渲染商品卡：描述、价格、首图、张数', () => {
+  it('渲染商品卡：描述、价格、首图、张数、上架日期', () => {
     setup()
     expect(screen.getByText('源头工厂直销 头层牛皮')).toBeInTheDocument()
     expect(screen.getByText('¥888')).toBeInTheDocument()
     expect(screen.getByAltText('源头工厂直销 头层牛皮')).toHaveAttribute('src', 'http://img/0.jpg')
     expect(screen.getByText('2 张')).toBeInTheDocument()
+    expect(screen.getByText('上架 2026-11-30')).toBeInTheDocument()
+    expect(screen.getByText('上架 2026-11-29')).toBeInTheDocument()
+  })
+
+  it('无上架日期时不显示日期', () => {
+    setup({ items: [item({ created_time: null })] })
+    expect(screen.queryByTitle('商品上架时间')).toBeNull()
   })
 
   it('已搬运商品显示角标', () => {
