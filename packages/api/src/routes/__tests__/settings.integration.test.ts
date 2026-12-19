@@ -78,6 +78,33 @@ describe('凭证设置', () => {
     })
   })
 
+  it('支持单字段保存，未传字段保持原值', async () => {
+    await call(settingsRoutes, 'acc-a', '/credentials', {
+      method: 'PUT',
+      body: {
+        yxcapp_holder: 'h',
+        yxcapp_cookie: 'c1',
+        aliyizhan_cookie: 'a1',
+        aliyizhan_equip_uuid: 'e1',
+      },
+    })
+    const res = await call(settingsRoutes, 'acc-a', '/credentials', {
+      method: 'PUT',
+      body: { yxcapp_cookie: 'c2' },
+    })
+    expect(res.status).toBe(200)
+    const body = await res.json() as { credentials: Record<string, string> }
+    expect(body.credentials).toEqual({
+      yxcapp_holder: 'h',
+      yxcapp_cookie: 'JSESSIONID=c2',
+      aliyizhan_cookie: 'JSESSIONID=a1',
+      aliyizhan_equip_uuid: 'e1',
+    })
+
+    const saved = await (await call(settingsRoutes, 'acc-a', '/credentials')).json()
+    expect(saved).toEqual(body.credentials)
+  })
+
   it('业务接口使用账号配置的 yxcapp 凭证发起请求', async () => {
     await db.prepare("INSERT INTO shops (id, account_id, name) VALUES ('shop-a', 'acc-a', 'Shop A')").run()
     await db.prepare(

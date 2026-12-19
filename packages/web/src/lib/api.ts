@@ -186,10 +186,10 @@ export const api = {
   toggleAccountDisabled: (id: string) =>
     request<{ disabled: boolean }>(`/accounts/${id}/toggle-disabled`, { method: 'POST', body: JSON.stringify({}) }),
 
-  // 第三方凭证设置（当前账号）
+  // 第三方凭证设置（当前账号，支持单字段保存）
   getCredentials: () => request<Credentials>('/settings/credentials'),
-  saveCredentials: (data: Credentials) =>
-    request<{ message: string }>('/settings/credentials', { method: 'PUT', body: JSON.stringify(data) }),
+  saveCredentials: (data: Partial<Credentials>) =>
+    request<{ message: string; credentials: Credentials }>('/settings/credentials', { method: 'PUT', body: JSON.stringify(data) }),
 
   // Shops
   getShops: () => request<Shop[]>('/shops'),
