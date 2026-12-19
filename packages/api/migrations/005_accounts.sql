@@ -13,6 +13,9 @@ INSERT OR IGNORE INTO accounts (id, name) VALUES ('default', '默认账号');
 ALTER TABLE admin_users ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default';
 ALTER TABLE admin_users ADD COLUMN is_super_admin INTEGER NOT NULL DEFAULT 0;
 UPDATE admin_users SET is_super_admin = 1 WHERE id = (SELECT id FROM admin_users ORDER BY created_at ASC LIMIT 1);
+-- 存量库万一有多个管理员：还挂在 default 上的非首个管理员拆到独立账号，避免下方唯一索引创建失败
+UPDATE admin_users SET account_id = 'admin-' || id WHERE account_id = 'default' AND id != (SELECT id FROM admin_users ORDER BY created_at ASC LIMIT 1);
+INSERT OR IGNORE INTO accounts (id, name) SELECT 'admin-' || id, '账号 ' || username FROM admin_users WHERE account_id = 'admin-' || id;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_users_account ON admin_users(account_id);
 
 ALTER TABLE shops ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default';

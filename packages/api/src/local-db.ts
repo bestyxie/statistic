@@ -477,6 +477,10 @@ export class LocalD1 implements D1Database {
         this.db.run("UPDATE admin_users SET is_super_admin = 1 WHERE id = (SELECT id FROM admin_users ORDER BY created_at ASC LIMIT 1)")
         changed = true
       }
+      // 存量库万一有多个管理员：还挂在 default 上的非首个管理员拆到独立账号，避免下方唯一索引创建失败
+      // （限 account_id = 'default'：每次 init 都跑，不得动已归属业务账号的管理员）
+      this.db.run("UPDATE admin_users SET account_id = 'admin-' || id WHERE account_id = 'default' AND id != (SELECT id FROM admin_users ORDER BY created_at ASC LIMIT 1)")
+      this.db.run("INSERT OR IGNORE INTO accounts (id, name) SELECT 'admin-' || id, '账号 ' || username FROM admin_users WHERE account_id = 'admin-' || id")
       this.db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_users_account ON admin_users(account_id)')
     }
 
