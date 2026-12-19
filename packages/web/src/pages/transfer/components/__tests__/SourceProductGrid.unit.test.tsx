@@ -42,6 +42,7 @@ function setupProps(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> 
     onLabelChange: vi.fn(),
     page: 1,
     hasMore: true,
+    onFirst: vi.fn(),
     onPrev: vi.fn(),
     onNext: vi.fn(),
     onTransfer: vi.fn(),
@@ -97,18 +98,37 @@ describe('SourceProductGrid', () => {
     expect(props.onBatchTransfer).toHaveBeenCalledWith([expect.objectContaining({ code: '1259736886' })])
   })
 
-  it('翻页按钮禁用逻辑与回调', () => {
+  it('顶/底都有分页按钮；第 2 页可回上一页、下一页禁用', () => {
     const props = setup({ page: 2, hasMore: false })
-    expect(screen.getByText('上一页')).toBeEnabled()
-    expect(screen.getByText('下一页')).toBeDisabled()
-    fireEvent.click(screen.getByText('上一页'))
-    expect(props.onPrev).toHaveBeenCalled()
+    const prevButtons = screen.getAllByRole('button', { name: '上一页' })
+    const nextButtons = screen.getAllByRole('button', { name: '下一页' })
+    expect(prevButtons).toHaveLength(2)
+    expect(nextButtons).toHaveLength(2)
+    expect(prevButtons.every((b) => b.hasAttribute('disabled') === false)).toBe(true)
+    expect(nextButtons.every((b) => b.hasAttribute('disabled'))).toBe(true)
+    fireEvent.click(prevButtons[0])
+    fireEvent.click(prevButtons[1])
+    expect(props.onPrev).toHaveBeenCalledTimes(2)
   })
 
-  it('第一页时上一页禁用', () => {
+  it('第一页时回到首页、上一页禁用，下一页启用', () => {
     setup({ page: 1 })
-    expect(screen.getByText('上一页')).toBeDisabled()
-    expect(screen.getByText('下一页')).toBeEnabled()
+    const firstButtons = screen.getAllByRole('button', { name: '回到首页' })
+    expect(firstButtons).toHaveLength(2)
+    expect(firstButtons.every((b) => b.hasAttribute('disabled'))).toBe(true)
+    const prevButtons = screen.getAllByRole('button', { name: '上一页' })
+    expect(prevButtons.every((b) => b.hasAttribute('disabled'))).toBe(true)
+    const nextButtons = screen.getAllByRole('button', { name: '下一页' })
+    expect(nextButtons.every((b) => b.hasAttribute('disabled') === false)).toBe(true)
+  })
+
+  it('第 2 页点回到首页触发 onFirst（顶/底均可）', () => {
+    const props = setup({ page: 2 })
+    const firstButtons = screen.getAllByRole('button', { name: '回到首页' })
+    expect(firstButtons.every((b) => b.hasAttribute('disabled') === false)).toBe(true)
+    fireEvent.click(firstButtons[0])
+    fireEvent.click(firstButtons[1])
+    expect(props.onFirst).toHaveBeenCalledTimes(2)
   })
 
   it('关键词回车触发搜索', () => {
@@ -151,8 +171,9 @@ describe('SourceProductGrid', () => {
     expect(screen.getByText('上游接口请求失败')).toBeInTheDocument()
   })
 
-  it('空列表提示', () => {
+  it('空列表提示且不渲染底部分页', () => {
     setup({ items: [], hasMore: false })
     expect(screen.getByText('该店铺暂无商品')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '回到首页' })).toHaveLength(1)
   })
 })

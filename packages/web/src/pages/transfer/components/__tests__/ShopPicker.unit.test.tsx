@@ -32,33 +32,37 @@ describe('ShopPicker', () => {
   it('输入框、浏览按钮与历史店铺下拉同一行并排', () => {
     setup()
     const input = screen.getByPlaceholderText('粘贴店铺链接或输入店铺 uid')
-    const select = screen.getByRole('combobox')
+    const selectTrigger = screen.getByRole('button', { name: /选择历史店铺/ })
     const browse = screen.getByText('浏览')
-    // 同一个 flex 容器的直接子节点 = 一行并排
-    expect(input.parentElement).toBe(select.parentElement)
+    // 同一个 flex 容器的直接子节点 = 一行并排（trigger 的父节点是 SearchableSelect 根节点）
+    expect(input.parentElement).toBe(selectTrigger.parentElement?.parentElement)
     expect(input.parentElement).toBe(browse.parentElement)
     expect(input.parentElement?.className).toContain('flex')
+    // 历史店铺选择在 uid 输入框之前
+    expect(selectTrigger.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('有历史店铺时显示下拉框，选项带店名与累计搬运数', () => {
     setup()
-    expect(screen.getByRole('combobox')).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: '欧美皮具（3 件）' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: '奢品工厂（0 件）' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: '选择历史店铺' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /选择历史店铺/ }))
+    expect(screen.getByRole('button', { name: '欧美皮具（3 件）' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '奢品工厂（0 件）' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '选择历史店铺' })).toBeInTheDocument()
   })
 
   it('下拉选择店铺触发 onSelect，占位项不触发', () => {
     const props = setup()
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'uid-a' } })
+    fireEvent.click(screen.getByRole('button', { name: /选择历史店铺/ }))
+    fireEvent.click(screen.getByRole('button', { name: '欧美皮具（3 件）' }))
     expect(props.onSelect).toHaveBeenCalledWith('uid-a')
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /选择历史店铺/ }))
+    fireEvent.click(screen.getByRole('button', { name: '选择历史店铺' }))
     expect(props.onSelect).toHaveBeenCalledTimes(1)
   })
 
   it('当前店铺为下拉选中值', () => {
     setup({ currentUid: 'uid-a' })
-    expect(screen.getByRole('combobox')).toHaveValue('uid-a')
+    expect(screen.getByTitle('欧美皮具（3 件）')).toBeInTheDocument()
   })
 
   it('未选中店铺时移除按钮禁用', () => {

@@ -81,6 +81,11 @@ export default function Transfer() {
     browse(uid)
   }
 
+  const goToPage = (p: number) => {
+    setPage(p)
+    void loadList(currentUid, p, keyword, label)
+  }
+
   const removeShop = async (uid: string) => {
     try {
       await api.deleteTransferShop(uid)
@@ -140,16 +145,9 @@ export default function Transfer() {
           }}
           page={page}
           hasMore={hasMore}
-          onPrev={() => {
-            const p = Math.max(page - 1, 1)
-            setPage(p)
-            void loadList(currentUid, p, keyword, label)
-          }}
-          onNext={() => {
-            const p = page + 1
-            setPage(p)
-            void loadList(currentUid, p, keyword, label)
-          }}
+          onFirst={() => goToPage(1)}
+          onPrev={() => goToPage(Math.max(page - 1, 1))}
+          onNext={() => goToPage(page + 1)}
           onTransfer={(item) => setDialogItems([item])}
           onBatchTransfer={(list) => setDialogItems(list)}
           onCompare={(item) => setCompareTarget({

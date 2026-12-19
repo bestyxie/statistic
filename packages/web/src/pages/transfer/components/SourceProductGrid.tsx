@@ -15,6 +15,7 @@ interface SourceProductGridProps {
   onLabelChange: (labelId: string) => void
   page: number
   hasMore: boolean
+  onFirst: () => void
   onPrev: () => void
   onNext: () => void
   onTransfer: (item: TransferSourceProduct) => void
@@ -23,11 +24,32 @@ interface SourceProductGridProps {
   onCompare: (item: TransferSourceProduct) => void
 }
 
+interface PaginationBarProps {
+  page: number
+  hasMore: boolean
+  onFirst: () => void
+  onPrev: () => void
+  onNext: () => void
+}
+
+/** 分页条：顶/底共用（回到首页、上一页、下一页） */
+function PaginationBar({ page, hasMore, onFirst, onPrev, onNext }: PaginationBarProps) {
+  const buttonClass = 'px-3 py-1 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed'
+  return (
+    <div className="flex items-center gap-1">
+      <span className="text-xs text-gray-500 mr-1">第 {page} 页</span>
+      <button onClick={onFirst} disabled={page <= 1} className={buttonClass}>回到首页</button>
+      <button onClick={onPrev} disabled={page <= 1} className={buttonClass}>上一页</button>
+      <button onClick={onNext} disabled={!hasMore} className={buttonClass}>下一页</button>
+    </div>
+  )
+}
+
 /** 源店铺商品网格：搜索、标签筛选、翻页、多选、单件/批量搬运入口 */
 export default function SourceProductGrid({
   items, loading, error, keyword, onKeywordChange, onSearch,
   shopLabels, label, onLabelChange,
-  page, hasMore, onPrev, onNext, onTransfer, onBatchTransfer, onCompare,
+  page, hasMore, onFirst, onPrev, onNext, onTransfer, onBatchTransfer, onCompare,
 }: SourceProductGridProps) {
   // 勾选按 code 记账；展示与提交都以「当前 items ∩ selected」为准，
   // 翻页/换店后残留的 code 不可见也无副作用，无需清理
@@ -67,19 +89,7 @@ export default function SourceProductGrid({
             emptyText="无匹配标签"
           />
         </div>
-        <div className="flex items-center gap-1">
-          <span className="text-xs text-gray-500 mr-1">第 {page} 页</span>
-          <button
-            onClick={onPrev}
-            disabled={page <= 1}
-            className="px-3 py-1 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
-          >上一页</button>
-          <button
-            onClick={onNext}
-            disabled={!hasMore}
-            className="px-3 py-1 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
-          >下一页</button>
-        </div>
+        <PaginationBar page={page} hasMore={hasMore} onFirst={onFirst} onPrev={onPrev} onNext={onNext} />
       </div>
 
       {loading ? (
@@ -147,6 +157,10 @@ export default function SourceProductGrid({
               >批量搬运</button>
             </div>
           )}
+
+          <div className="flex justify-end border-t border-gray-100 pt-3">
+            <PaginationBar page={page} hasMore={hasMore} onFirst={onFirst} onPrev={onPrev} onNext={onNext} />
+          </div>
         </>
       )}
     </div>

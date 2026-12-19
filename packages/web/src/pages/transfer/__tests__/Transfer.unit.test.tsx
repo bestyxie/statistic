@@ -38,6 +38,11 @@ function srcItem(overrides: Partial<TransferSourceProduct> = {}): TransferSource
   }
 }
 
+async function pickShop(name = '欧美皮具（1 件）') {
+  fireEvent.click(await screen.findByRole('button', { name: /选择历史店铺/ }))
+  fireEvent.click(await screen.findByRole('button', { name }))
+}
+
 function okResult(): TransferResult {
   return {
     record: {
@@ -65,14 +70,14 @@ describe('Transfer 页面', () => {
     await waitFor(() => expect(api.getTransferShops).toHaveBeenCalled())
     await waitFor(() => expect(api.getTransferLabels).toHaveBeenCalled())
 
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
+    await pickShop()
     await waitFor(() => expect(api.getTransferSourceList).toHaveBeenCalledWith('uid-a', 1, '', ''))
     expect(await screen.findByText('源头工厂直销')).toBeInTheDocument()
   })
 
   it('单件搬运全链路：弹窗确认 → 队列执行 → 成功后刷新列表', async () => {
     render(<Transfer />)
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
+    await pickShop()
     await screen.findByText('源头工厂直销')
 
     fireEvent.click(screen.getByText('搬运'))
@@ -96,7 +101,7 @@ describe('Transfer 页面', () => {
       items: [{ id: 'gx-1', merchantUid: '', description: '同款描述', merchant: '档口甲', price: 666, imageUrl: '', createdTime: null }],
     })
     render(<Transfer />)
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
+    await pickShop()
     await screen.findByText('源头工厂直销')
 
     fireEvent.click(screen.getByText('比价'))
@@ -106,7 +111,7 @@ describe('Transfer 页面', () => {
 
   it('切源店标签触发按 label_id 重拉列表', async () => {
     render(<Transfer />)
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
+    await pickShop()
     await screen.findByText('源头工厂直销')
 
     fireEvent.click(screen.getByText('全部标签'))
@@ -125,9 +130,28 @@ describe('Transfer 页面', () => {
     render(<Transfer />)
 
     // 先选中店铺（移除按钮作用于当前选中项），再移除
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'uid-a' } })
+    await pickShop()
     fireEvent.click(screen.getByTitle('移除'))
     await waitFor(() => expect(api.deleteTransferShop).toHaveBeenCalledWith('uid-a'))
-    await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /选择历史店铺/ })).toBeNull())
+  })
+
+  it('下一页后点回到首页重拉第 1 页', async () => {
+    vi.mocked(api.getTransferSourceList).mockResolvedValue({
+      shop: { uid: 'uid-a', name: '欧美皮具', icon_url: '', labels: [] },
+      items: [srcItem()],
+      has_more: true,
+    })
+    render(<Transfer />)
+    await pickShop()
+    await screen.findByText('源头工厂直销')
+
+    fireEvent.click(screen.getAllByRole('button', { name: '下一页' })[0])
+    await waitFor(() => expect(api.getTransferSourceList).toHaveBeenLastCalledWith('uid-a', 2, '', ''))
+    expect(screen.getAllByText('第 2 页')).toHaveLength(2)
+
+    fireEvent.click(screen.getAllByRole('button', { name: '回到首页' })[0])
+    await waitFor(() => expect(api.getTransferSourceList).toHaveBeenLastCalledWith('uid-a', 1, '', ''))
+    expect(screen.getAllByText('第 1 页')).toHaveLength(2)
   })
 })
