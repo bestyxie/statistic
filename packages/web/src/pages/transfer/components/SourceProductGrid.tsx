@@ -15,6 +15,8 @@ interface SourceProductGridProps {
   onLabelChange: (labelId: string) => void
   page: number
   hasMore: boolean
+  /** 变化时清空全部勾选（批量搬运开始后由父级递增） */
+  selectionResetKey: number
   onFirst: () => void
   onPrev: () => void
   onNext: () => void
@@ -56,11 +58,16 @@ function formatDate(ts: number): string {
 export default function SourceProductGrid({
   items, loading, error, keyword, onKeywordChange, onSearch,
   shopLabels, label, onLabelChange,
-  page, hasMore, onFirst, onPrev, onNext, onTransfer, onBatchTransfer, onCompare,
+  page, hasMore, selectionResetKey, onFirst, onPrev, onNext, onTransfer, onBatchTransfer, onCompare,
 }: SourceProductGridProps) {
   // 勾选按 code 记账；展示与提交都以「当前 items ∩ selected」为准，
   // 翻页/换店后残留的 code 不可见也无副作用，无需清理
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [prevResetKey, setPrevResetKey] = useState(selectionResetKey)
+  if (prevResetKey !== selectionResetKey) {
+    setPrevResetKey(selectionResetKey)
+    setSelected(new Set())
+  }
 
   const toggle = (code: string) => {
     setSelected((prev) => {

@@ -23,7 +23,8 @@ export default function Transfer() {
   const [keyword, setKeyword] = useState('')
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
-  const [dialogItems, setDialogItems] = useState<TransferSourceProduct[] | null>(null)
+  const [dialog, setDialog] = useState<{ items: TransferSourceProduct[]; batch: boolean } | null>(null)
+  const [selectionResetKey, setSelectionResetKey] = useState(0)
   // 源站商品比价：未入库无 D1 id，走按图直比（myPrice 用源价）
   const [compareTarget, setCompareTarget] = useState<PriceCompareTarget | null>(null)
 
@@ -96,7 +97,7 @@ export default function Transfer() {
   }
 
   const handleDialogSubmit = (plan: TransferPlan) => {
-    if (!currentUid) return
+    if (!currentUid || !dialog) return
     queue.enqueue(plan.items.map((p) => ({
       code: p.code,
       description: p.description,
@@ -106,7 +107,8 @@ export default function Transfer() {
       term: plan.term,
       serviceId: plan.serviceId,
     })))
-    setDialogItems(null)
+    if (dialog.batch) setSelectionResetKey((n) => n + 1)
+    setDialog(null)
   }
 
   return (
@@ -145,11 +147,12 @@ export default function Transfer() {
           }}
           page={page}
           hasMore={hasMore}
+          selectionResetKey={selectionResetKey}
           onFirst={() => goToPage(1)}
           onPrev={() => goToPage(Math.max(page - 1, 1))}
           onNext={() => goToPage(page + 1)}
-          onTransfer={(item) => setDialogItems([item])}
-          onBatchTransfer={(list) => setDialogItems(list)}
+          onTransfer={(item) => setDialog({ items: [item], batch: false })}
+          onBatchTransfer={(list) => setDialog({ items: list, batch: true })}
           onCompare={(item) => setCompareTarget({
             id: null,
             image_url: item.pics[0] || '',
@@ -166,11 +169,11 @@ export default function Transfer() {
 
       <PriceCompareDrawer product={compareTarget} onClose={() => setCompareTarget(null)} />
 
-      {dialogItems && (
+      {dialog && (
         <TransferDialog
-          items={dialogItems}
+          items={dialog.items}
           labels={labels}
-          onClose={() => setDialogItems(null)}
+          onClose={() => setDialog(null)}
           onSubmit={handleDialogSubmit}
         />
       )}

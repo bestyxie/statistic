@@ -137,6 +137,38 @@ describe('Transfer 页面', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /选择历史店铺/ })).toBeNull())
   })
 
+  it('批量搬运确认后清空全部选中，取消不清空', async () => {
+    const items = [
+      srcItem(),
+      srcItem({ code: '222', description: '第二件', price: 66, pics: ['http://img/1.jpg'] }),
+    ]
+    vi.mocked(api.getTransferSourceList).mockResolvedValue({
+      shop: { uid: 'uid-a', name: '欧美皮具', icon_url: '', labels: [] },
+      items,
+      has_more: false,
+    })
+    render(<Transfer />)
+    await pickShop()
+    await screen.findByText('源头工厂直销')
+
+    const checkboxes = screen.getAllByRole('checkbox')
+    fireEvent.click(checkboxes[0])
+    fireEvent.click(checkboxes[1])
+    expect(screen.getByText('已选 2 件')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '批量搬运' }))
+    expect(screen.getByText('批量搬运 2 件')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('取 消'))
+    expect(screen.queryByText('批量搬运 2 件')).toBeNull()
+    expect(screen.getByText('已选 2 件')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '批量搬运' }))
+    fireEvent.click(screen.getByText('确认搬运'))
+    await waitFor(() => expect(api.transferProduct).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText(/已选/)).toBeNull())
+    for (const checkbox of screen.getAllByRole('checkbox')) expect(checkbox).not.toBeChecked()
+  })
+
   it('下一页后点回到首页重拉第 1 页', async () => {
     vi.mocked(api.getTransferSourceList).mockResolvedValue({
       shop: { uid: 'uid-a', name: '欧美皮具', icon_url: '', labels: [] },

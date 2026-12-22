@@ -46,6 +46,7 @@ function setupProps(overrides: Partial<Parameters<typeof SourceProductGrid>[0]> 
     onLabelChange: vi.fn(),
     page: 1,
     hasMore: true,
+    selectionResetKey: 0,
     onFirst: vi.fn(),
     onPrev: vi.fn(),
     onNext: vi.fn(),
@@ -107,6 +108,17 @@ describe('SourceProductGrid', () => {
     expect(screen.getByText('已选 1 件')).toBeInTheDocument()
     fireEvent.click(screen.getByText('批量搬运'))
     expect(props.onBatchTransfer).toHaveBeenCalledWith([expect.objectContaining({ code: '1259736886' })])
+  })
+
+  it('selectionResetKey 变化后清空全部勾选', () => {
+    const props = setupProps()
+    const { rerender } = render(<SourceProductGrid {...props} />)
+    fireEvent.click(screen.getAllByRole('checkbox')[0])
+    fireEvent.click(screen.getAllByRole('checkbox')[1])
+    expect(screen.getByText('已选 2 件')).toBeInTheDocument()
+    rerender(<SourceProductGrid {...props} selectionResetKey={1} />)
+    expect(screen.queryByText(/已选/)).toBeNull()
+    for (const checkbox of screen.getAllByRole('checkbox')) expect(checkbox).not.toBeChecked()
   })
 
   it('顶/底都有分页按钮；第 2 页可回上一页、下一页禁用', () => {
