@@ -59,6 +59,7 @@ export default function Album() {
   const [statId, setStatId] = useState<string | null>(null)
   const [compareTarget, setCompareTarget] = useState<PriceCompareTarget | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
+  const [batchRefreshing, setBatchRefreshing] = useState(false)
   const [priceOverrides, setPriceOverrides] = useState<Record<string, number | undefined>>({})
   const [editTarget, setEditTarget] = useState<PriceEditTarget | null>(null)
   const [selected, setSelected] = useState<Map<string, { label: string; price: number | null }>>(new Map())
@@ -74,6 +75,25 @@ export default function Album() {
       message.error(err instanceof Error ? err.message : '刷新失败')
     } finally {
       setRefreshingId(null)
+    }
+  }
+
+  const handleBatchRefresh = async () => {
+    const ids = Array.from(selected.keys())
+    if (ids.length === 0 || batchRefreshing) return
+    setBatchRefreshing(true)
+    try {
+      const res = await api.refreshProducts(ids)
+      message.success(`刷新成功，共刷新 ${res.count} 个商品`)
+      setSelected((prev) => {
+        const next = new Map(prev)
+        for (const id of ids) next.delete(id)
+        return next
+      })
+    } catch (err: unknown) {
+      message.error(err instanceof Error ? err.message : '刷新失败')
+    } finally {
+      setBatchRefreshing(false)
     }
   }
 
@@ -182,6 +202,11 @@ export default function Album() {
                   className="px-3 py-1.5 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700"
                 >批量改价</button>
                 <button
+                  onClick={handleBatchRefresh}
+                  disabled={batchRefreshing}
+                  className="px-3 py-1.5 bg-orange-600 text-white text-sm rounded-md hover:bg-orange-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                >{batchRefreshing ? '刷新中...' : '批量刷新'}</button>
+                <button
                   onClick={() => setSelected(new Map())}
                   className="px-3 py-1.5 border border-gray-300 bg-white text-gray-600 text-sm rounded-md hover:bg-gray-50"
                 >取消选择</button>
@@ -267,7 +292,7 @@ export default function Album() {
                               <button onClick={() => setCompareTarget(toCompareTarget(p))} className="text-cyan-600 hover:text-cyan-800 mr-3">比价</button>
                               <button
                                 onClick={() => handleRefresh(p)}
-                                disabled={refreshingId === p.id}
+                                disabled={refreshingId === p.id || batchRefreshing}
                                 className="text-orange-600 hover:text-orange-800 disabled:opacity-50 disabled:cursor-not-allowed"
                               >
                                 {refreshingId === p.id ? '刷新中...' : '刷新'}
