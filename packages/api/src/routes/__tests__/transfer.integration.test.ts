@@ -137,7 +137,7 @@ describe('GET /transfer/source/list', () => {
       if (url === GXHY_LIST) return wxtResp({ success: true, data: [
         sourceRow(),
         sourceRow({ code: '222', mediaType: 1, createdTime: null }),
-        sourceRow({ code: '333', createdTime: Date.UTC(2026, 0, 2) }),
+        sourceRow({ code: '333', createdTime: Date.UTC(2026, 0, 2), description: '第一行\\n第二行\\t制表\\r回车' }),
       ] })
       throw new Error('unexpected ' + url)
     })
@@ -164,7 +164,10 @@ describe('GET /transfer/source/list', () => {
       source_uid: SRC_UID, created_time: Date.UTC(2026, 10, 30, 6, 36, 46),
     })
     expect(body.items[1]).toMatchObject({ code: '222', transferred: false, is_video: true, created_time: null })
-    expect(body.items[2]).toMatchObject({ code: '333', created_time: Date.UTC(2026, 0, 2) })
+    expect(body.items[2]).toMatchObject({
+      code: '333', created_time: Date.UTC(2026, 0, 2),
+      description: '第一行 第二行 制表 回车',
+    })
 
     // 店铺已入库
     const shop = await db.prepare('SELECT name, icon_url FROM source_shops WHERE uid = ?').bind(SRC_UID).first<{ name: string; icon_url: string }>()
@@ -173,7 +176,7 @@ describe('GET /transfer/source/list', () => {
     // 列表请求体为加密参数
     const listCall = fetchMock.mock.calls.find((c) => c[0] === GXHY_LIST) as [string, RequestInit]
     expect(decryptToObject(listCall[1].body as string, KEY)).toEqual({
-      keyWord: '', pageIndex: 0, pageSize: 30, uid: SRC_UID, labels: [], type: 0, returnCount: 1,
+      keyWord: '', pageIndex: 0, pageSize: 50, uid: SRC_UID, labels: [], type: 0, returnCount: 1,
     })
 
     // vendor 请求都带 User-Agent（无 UA 会被 gxhy1688 打 500，线上踩过）
@@ -194,7 +197,7 @@ describe('GET /transfer/source/list', () => {
     const body = await res.json() as { has_more: boolean; items: unknown[] }
     expect(body.has_more).toBe(true)
     const listCall = fetchMock.mock.calls.find((c) => c[0] === GXHY_LIST) as [string, RequestInit]
-    expect(decryptToObject(listCall[1].body as string, KEY)).toMatchObject({ keyWord: '绿色', pageIndex: 2, pageSize: 2 })
+    expect(decryptToObject(listCall[1].body as string, KEY)).toMatchObject({ keyWord: '绿色', pageIndex: 2, pageSize: 2, type: 4 })
   })
 
   it('传 label 时按 label_id 过滤（labels:[id] + type:1）', async () => {
@@ -209,7 +212,7 @@ describe('GET /transfer/source/list', () => {
     expect(res.status).toBe(200)
     const listCall = fetchMock.mock.calls.find((c) => c[0] === GXHY_LIST) as [string, RequestInit]
     expect(decryptToObject(listCall[1].body as string, KEY)).toMatchObject({
-      labels: ['4190557'], type: 1, pageIndex: 0, pageSize: 30, uid: SRC_UID,
+      labels: ['4190557'], type: 1, pageIndex: 0, pageSize: 50, uid: SRC_UID,
     })
   })
 

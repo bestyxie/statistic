@@ -48,6 +48,11 @@ function normalizeCreatedTime(ts: number | null | undefined): number | null {
   return d.getTime()
 }
 
+/** 源站描述中的换行是字面 \n/\r/\t（非真实控制符），与源站页面一致替换为空格 */
+function normalizeDescription(desc: string | null | undefined): string {
+  return (desc || '').replace(/\\n/g, ' ').replace(/\\r/g, ' ').replace(/\\t/g, ' ')
+}
+
 interface TransferRecordRow {
   id: number
   source_code: string
@@ -70,7 +75,7 @@ async function mapSourceItem(db: D1Database, accountId: string, row: VendorProdu
     .bind(accountId, row.code).first<{ status: string }>()
   return {
     code: row.code,
-    description: row.description || '',
+    description: normalizeDescription(row.description),
     price: row.price ?? null,
     picture_count: row.pictureCount || 0,
     media_type: row.mediaType || 0,
@@ -136,7 +141,7 @@ transfer.get('/source/list', async (c) => {
   if (!uid) return c.json({ error: '请提供店铺 uid' }, 400)
 
   const page = Math.max(parseInt(c.req.query('page') || '1', 10) || 1, 1)
-  const pageSize = Math.min(Math.max(parseInt(c.req.query('page_size') || '30', 10) || 30, 1), 50)
+  const pageSize = Math.min(Math.max(parseInt(c.req.query('page_size') || '50', 10) || 50, 1), 50)
   const keyword = c.req.query('keyword') || ''
   const label = c.req.query('label') || ''
 
@@ -159,10 +164,10 @@ transfer.get('/source/list', async (c) => {
        ON CONFLICT(account_id, uid) DO UPDATE SET name = ?, icon_url = ?, last_used_at = datetime('now')`
     ).bind(accountId, uid, name, iconUrl, name, iconUrl).run()
 
-    // 标签过滤按 label_id（实测：labels:["3395367"]+type:1 命中 41 件，传名称返回 0）
+    // type 语义对齐源站：关键词搜索=4（否则 keyWord 被忽略）、标签过滤=1（传 label_id）、默认=0
     const listEnv = await postWxt<VendorProductRow[]>(GXHY_LIST_API, {
       keyWord: keyword, pageIndex: page - 1, pageSize, uid,
-      labels: label ? [label] : [], type: label ? 1 : 0, returnCount: 1,
+      labels: label ? [label] : [], type: keyword ? 4 : label ? 1 : 0, returnCount: 1,
     })
     const rows = listEnv.data || []
     const items = await Promise.all(rows.map((row) => mapSourceItem(db, accountId, row)))
