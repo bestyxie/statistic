@@ -187,6 +187,31 @@ transfer.get('/source/list', async (c) => {
   }
 })
 
+// 临时诊断端点（排查生产源列表排序异常，定位后随测试一起删除）：
+// 无需登录，只读调上游列表第 1 页，仅返回排序统计（首末 code/日期），不含任何用户数据
+transfer.get('/source/probe', async (c) => {
+  const uid = c.req.query('uid') || ''
+  if (!uid) return c.json({ error: '请提供店铺 uid' }, 400)
+  try {
+    const listEnv = await postWxt<VendorProductRow[]>(GXHY_LIST_API, {
+      keyWord: '', pageIndex: 0, pageSize: 50, uid, labels: [], type: 0, returnCount: 1,
+    })
+    const rows = listEnv.data || []
+    const fmt = (t: number | null | undefined) => (typeof t === 'number' && Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : 'null')
+    const ts = rows.map((r) => r.createdTime).filter((t): t is number => typeof t === 'number')
+    const ascending = ts.length >= 2 && ts[0] < ts[ts.length - 1]
+    return c.json({
+      uid,
+      rows: rows.length,
+      order: ts.length < 2 ? 'unknown' : ascending ? 'ASCENDING(异常：旧数据在前)' : 'DESCENDING(正常：最新在前)',
+      first: rows.slice(0, 3).map((r) => ({ code: r.code, date: fmt(r.createdTime) })),
+      last: rows.slice(-3).map((r) => ({ code: r.code, date: fmt(r.createdTime) })),
+    })
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '上游接口请求失败' }, 502)
+  }
+})
+
 // 源商品详情（搬运弹窗预览用）
 transfer.get('/source/detail', async (c) => {
   const db = c.env.DB

@@ -560,3 +560,76 @@ describe('POST /transfer', () => {
     throw new Error('unexpected ' + url + ' ' + (init?.method || ''))
   }
 })
+
+describe('GET /transfer/source/probe（临时诊断端点，定位生产排序问题后删除）', () => {
+  let db: LocalD1
+
+  beforeEach(async () => {
+    db = await createInMemoryD1()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('返回上游第 1 页排序统计：首末日期与升降序判定', async () => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes('getPersonProductByType')) {
+        return wxtResp({
+          success: true,
+          data: [
+            sourceRow({ code: 'old-1', createdTime: 1672531200000 }),
+            sourceRow({ code: 'mid-1', createdTime: 1735689600000 }),
+            sourceRow({ code: 'mid-2', createdTime: 1748736000000 }),
+            sourceRow({ code: 'new-1', createdTime: 1797000000000 }),
+          ],
+        })
+      }
+      throw new Error('unexpected ' + String(url))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await fetchWithAccount(
+      transferRoutes,
+      new Request('http://localhost/source/probe?uid=probe-uid'),
+      { DB: db },
+    )
+    expect(res.status).toBe(200)
+    const body = await res.json() as { uid: string; rows: number; order: string; first: { code: string; date: string }[]; last: { code: string; date: string }[] }
+    expect(body.uid).toBe('probe-uid')
+    expect(body.rows).toBe(4)
+    expect(body.order).toBe('ASCENDING(异常：旧数据在前)')
+    expect(body.first.map((i) => i.code)).toEqual(['old-1', 'mid-1', 'mid-2'])
+    expect(body.last.map((i) => i.code)).toEqual(['mid-1', 'mid-2', 'new-1'])
+  })
+
+  it('最新在前时判定为正常降序', async () => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes('getPersonProductByType')) {
+        return wxtResp({
+          success: true,
+          data: [sourceRow({ code: 'new-1', createdTime: 1797000000000 }), sourceRow({ code: 'old-1', createdTime: 1672531200000 })],
+        })
+      }
+      throw new Error('unexpected ' + String(url))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await fetchWithAccount(
+      transferRoutes,
+      new Request('http://localhost/source/probe?uid=probe-uid'),
+      { DB: db },
+    )
+    const body = await res.json() as { order: string }
+    expect(body.order).toBe('DESCENDING(正常：最新在前)')
+  })
+
+  it('缺 uid 返回 400', async () => {
+    const res = await fetchWithAccount(
+      transferRoutes,
+      new Request('http://localhost/source/probe'),
+      { DB: db },
+    )
+    expect(res.status).toBe(400)
+  })
+})
