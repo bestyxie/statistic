@@ -1,0 +1,19 @@
+name: Probe upstream ordering
+
+# 海外出口（Azure US runner）复现生产 worker 的源店列表请求：
+# run 成功 = 海外出口拿到的仍是最新在前（排序与 IP 无关）
+# run 失败 = 海外出口拿到旧数据在前（生产排序异常由出口 IP 导致）
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/probe-upstream.yml
+      - .github/scripts/probe-upstream.mjs
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe gxhy list ordering
+        run: node .github/scripts/probe-upstream.mjs
