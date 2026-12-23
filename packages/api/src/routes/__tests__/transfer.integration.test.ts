@@ -647,6 +647,28 @@ describe('GET /transfer/source/probe（临时诊断端点，定位生产排序�
     expect(body.rows).toBe(2)
   })
 
+  it('variant=cookie 请求带 Cookie 头并回显 variant', async () => {
+    let cookieHeader: string | undefined
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes('getPersonProductByType')) {
+        cookieHeader = (init?.headers as Record<string, string>).Cookie
+        return wxtResp({ success: true, data: [sourceRow({ createdTime: 1797000000000 }), sourceRow({ createdTime: 1672531200000 })] })
+      }
+      throw new Error('unexpected ' + String(url))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await fetchWithAccount(
+      transferRoutes,
+      new Request('http://localhost/source/probe?uid=probe-uid&variant=cookie'),
+      { DB: db },
+    )
+    const body = await res.json() as { variant: string }
+    expect(res.status).toBe(200)
+    expect(cookieHeader).toContain('JSESSIONID=')
+    expect(body.variant).toBe('cookie')
+  })
+
   it('缺 uid 返回 400', async () => {
     const res = await fetchWithAccount(
       transferRoutes,
