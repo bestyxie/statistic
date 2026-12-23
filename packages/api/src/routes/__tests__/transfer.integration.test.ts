@@ -624,6 +624,29 @@ describe('GET /transfer/source/probe（临时诊断端点，定位生产排序�
     expect(body.order).toBe('DESCENDING(正常：最新在前)')
   })
 
+  it('page 参数映射为上游 pageIndex（page=3 → pageIndex=2），响应带回页码', async () => {
+    let sentPageIndex = -1
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes('getPersonProductByType')) {
+        sentPageIndex = (decryptToObject(String(init?.body), KEY) as { pageIndex: number }).pageIndex
+        return wxtResp({ success: true, data: [sourceRow({ createdTime: 1797000000000 }), sourceRow({ createdTime: 1672531200000 })] })
+      }
+      throw new Error('unexpected ' + String(url))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await fetchWithAccount(
+      transferRoutes,
+      new Request('http://localhost/source/probe?uid=probe-uid&page=3'),
+      { DB: db },
+    )
+    const body = await res.json() as { page: number; rows: number }
+    expect(res.status).toBe(200)
+    expect(sentPageIndex).toBe(2)
+    expect(body.page).toBe(3)
+    expect(body.rows).toBe(2)
+  })
+
   it('缺 uid 返回 400', async () => {
     const res = await fetchWithAccount(
       transferRoutes,
