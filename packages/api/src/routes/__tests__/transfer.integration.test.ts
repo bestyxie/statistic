@@ -564,7 +564,7 @@ describe('POST /transfer', () => {
   }
 })
 
-describe('GET /transfer/source/list 上游降级检测与店铺信息缓存', () => {
+describe('GET /transfer/source/list 店铺信息缓存', () => {
   let db: LocalD1
   let fetchMock: ReturnType<typeof vi.fn>
 
@@ -579,7 +579,6 @@ describe('GET /transfer/source/list 上游降级检测与店铺信息缓存', ()
     vi.useRealTimers()
   })
 
-  /** 降级冷却是模块级状态，每个用例重新加载模块保证独立 */
   const loadRoutes = async () => {
     vi.resetModules()
     const mod = await import('../transfer')
@@ -589,83 +588,13 @@ describe('GET /transfer/source/list 上游降级检测与店铺信息缓存', ()
   const call = (routes: typeof transferRoutes, query: string) =>
     fetchWithAccount(routes, new Request(`http://localhost/source/list${query}`), { DB: db })
 
-  /** WAF 惩罚池返回的过期旧数据（多数是多年前数据，夹杂少量较新日期） */
-  const degradedListResp = () => wxtResp({
-    success: true,
-    data: [
-      sourceRow({ code: 'old-1', createdTime: 1696900000000 }),
-      sourceRow({ code: 'old-2', createdTime: 1733277600000 }),
-      sourceRow({ code: 'old-3', createdTime: 1696900001000 }),
-    ],
-  })
-
-  it('上游返回过期旧数据（超过半数早于一年）→ 503 明确报错，不把旧数据当正常列表吐出', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_STORE) return storeResp()
-      if (url === GXHY_LIST) return degradedListResp()
-      throw new Error('unexpected ' + url)
-    })
-    const routes = await loadRoutes()
-
-    const res = await call(routes, '?uid=' + SRC_UID)
-
-    expect(res.status).toBe(503)
-    const body = await res.json() as { error: string }
-    expect(body.error).toContain('限流')
-  })
-
-  it('降级进入冷却：冷却期内再次请求直接 503，一个上游请求都不发', async () => {
-    vi.useFakeTimers()
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_STORE) return storeResp()
-      if (url === GXHY_LIST) return degradedListResp()
-      throw new Error('unexpected ' + url)
-    })
-    const routes = await loadRoutes()
-    await call(routes, '?uid=' + SRC_UID)
-    const callsAfterFirst = fetchMock.mock.calls.length
-
-    const res = await call(routes, '?uid=' + SRC_UID)
-
-    expect(res.status).toBe(503)
-    const body = await res.json() as { error: string }
-    expect(body.error).toContain('冷却')
-    expect(fetchMock.mock.calls.length).toBe(callsAfterFirst)
-  })
-
-  it('冷却窗口过后恢复正常：近期数据正常返回 200', async () => {
-    vi.useFakeTimers()
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_STORE) return storeResp()
-      if (url === GXHY_LIST) return degradedListResp()
-      throw new Error('unexpected ' + url)
-    })
-    const routes = await loadRoutes()
-    await call(routes, '?uid=' + SRC_UID)
-
-    vi.advanceTimersByTime(5 * 60_000 + 1000)
-    const now = Date.now()
+  it('源站返回旧日期数据时原样展示，不做冷却或 503 拦截', async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === GXHY_STORE) return storeResp()
       if (url === GXHY_LIST) return wxtResp({ success: true, data: [
-        sourceRow({ createdTime: now - 24 * 3600_000 }),
-        sourceRow({ code: 'older', createdTime: now - 48 * 3600_000 }),
-      ] })
-      throw new Error('unexpected ' + url)
-    })
-    const res = await call(routes, '?uid=' + SRC_UID)
-
-    expect(res.status).toBe(200)
-    const body = await res.json() as { items: { code: string }[] }
-    expect(body.items.map((i) => i.code)).toEqual(['1259736886', 'older'])
-  })
-
-  it('时间戳相同（同日多条）在一年内，不误报降级', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_STORE) return storeResp()
-      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
-        sourceRow({ createdTime: 1797000000000 }),
-        sourceRow({ code: 'same-day', createdTime: 1797000000000 }),
+        sourceRow({ code: 'old-1', createdTime: 1696900000000 }),
+        sourceRow({ code: 'old-2', createdTime: 1733277600000 }),
+        sourceRow({ code: 'old-3', createdTime: 1696900001000 }),
       ] })
       throw new Error('unexpected ' + url)
     })
@@ -674,88 +603,9 @@ describe('GET /transfer/source/list 上游降级检测与店铺信息缓存', ()
     const res = await call(routes, '?uid=' + SRC_UID)
 
     expect(res.status).toBe(200)
-  })
-
-  it('乱序的全旧数据（非升序但全是 2023 年）也按过期判定为降级 → 503', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_STORE) return storeResp()
-      // 8月→1月→5月：整体不是升序，靠时间阈值才能识别
-      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
-        sourceRow({ code: 'a', createdTime: Date.UTC(2023, 7, 1) }),
-        sourceRow({ code: 'b', createdTime: Date.UTC(2023, 0, 1) }),
-        sourceRow({ code: 'c', createdTime: Date.UTC(2023, 4, 1) }),
-      ] })
-      throw new Error('unexpected ' + url)
-    })
-    const routes = await loadRoutes()
-
-    const res = await call(routes, '?uid=' + SRC_UID)
-
-    expect(res.status).toBe(503)
-    const body = await res.json() as { error: string }
-    expect(body.error).toContain('限流')
-  })
-
-  it('旧数据池混入个别新日期（过半仍是旧数据）也判降级 → 503', async () => {
-    const now = Date.now()
-    const day = 24 * 3600_000
-    const old = Array.from({ length: 49 }, (_, i) => sourceRow({
-      code: `old-${i}`,
-      createdTime: now - (i < 40 ? 3 : 2) * 365 * day,
-    }))
-    // 混入一条 30 天内的新日期，放到中间打乱顺序：单看最新时间会漏检
-    const rows = [
-      ...old.slice(0, 20),
-      sourceRow({ code: 'outlier', createdTime: now - 30 * day }),
-      ...old.slice(20),
-    ]
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_STORE) return storeResp()
-      if (url === GXHY_LIST) return wxtResp({ success: true, data: rows })
-      throw new Error('unexpected ' + url)
-    })
-    const routes = await loadRoutes()
-
-    const res = await call(routes, '?uid=' + SRC_UID)
-
-    expect(res.status).toBe(503)
-    const body = await res.json() as { error: string }
-    expect(body.error).toContain('限流')
-  })
-
-  it('多数条目在一年内、少量一年前的旧商品不算降级，正常返回 200', async () => {
-    const now = Date.now()
-    const day = 24 * 3600_000
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_STORE) return storeResp()
-      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
-        sourceRow({ code: 'recent-1', createdTime: now - 30 * day }),
-        sourceRow({ code: 'recent-2', createdTime: now - 60 * day }),
-        sourceRow({ code: 'old-1', createdTime: now - 2 * 365 * day }),
-      ] })
-      throw new Error('unexpected ' + url)
-    })
-    const routes = await loadRoutes()
-
-    const res = await call(routes, '?uid=' + SRC_UID)
-
-    expect(res.status).toBe(200)
-  })
-
-  it('停滞店铺（最新商品在一年以内，如 8 个月前）不算过期，正常返回 200', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_STORE) return storeResp()
-      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
-        sourceRow({ code: 'recent', createdTime: Date.now() - 8 * 30 * 24 * 3600_000 }),
-        sourceRow({ code: 'older', createdTime: Date.now() - 10 * 30 * 24 * 3600_000 }),
-      ] })
-      throw new Error('unexpected ' + url)
-    })
-    const routes = await loadRoutes()
-
-    const res = await call(routes, '?uid=' + SRC_UID)
-
-    expect(res.status).toBe(200)
+    const body = await res.json() as { items: { code: string; created_time: number | null }[] }
+    expect(body.items.map((i) => i.code)).toEqual(['old-1', 'old-2', 'old-3'])
+    expect(body.items[0].created_time).toBe(1696900000000)
   })
 
   it('店铺信息缓存命中（7 天内）：跳过店铺接口，用缓存的名称与标签', async () => {

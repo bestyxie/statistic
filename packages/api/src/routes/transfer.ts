@@ -48,18 +48,8 @@ interface ShopLabelOption {
   sort: number
 }
 
-// 上游 WAF 会按请求频率对生产出口做间歇性降级（列表返回多年前的旧数据，顺序随机且可能混入个别新日期）。
-// 检测到降级后进入冷却：窗口内直接报错、不发任何上游请求，避免频繁重试反而把惩罚一直续下去。
-// 模块级变量按 worker 实例隔离，窗口短（分钟级），无需跨实例共享。
-const UPSTREAM_DEGRADED_COOLDOWN_MS = 5 * 60_000
-let upstreamDegradedUntil = 0
-
 /** 店铺信息缓存有效期：窗口内重复浏览跳过店铺信息接口，每次浏览的上游请求从 2 个减到 1 个 */
 const SHOP_INFO_TTL_MS = 7 * 24 * 60 * 60_000
-
-/** 列表过期阈值：超过半数商品早于该时限即视为上游降级。WAF 惩罚池是多年前的旧数据，
- *  真实店铺的合理停滞期极少超过一年，取一年给两侧都留足余量（滚动阈值，明年自动适用） */
-const STALE_LIST_THRESHOLD_MS = 365 * 24 * 60 * 60_000
 
 /** 把 "YYYY-MM-DD HH:MM:SS"（SQLite UTC）解析为时间戳，非法返回 NaN */
 function parseSqliteDatetime(value: string | null | undefined): number {
@@ -173,11 +163,6 @@ transfer.get('/source/list', async (c) => {
   const keyword = c.req.query('keyword') || ''
   const label = c.req.query('label') || ''
 
-  // 降级冷却中：直接报错，不打上游（防频繁重试把上游惩罚窗口一直续下去）
-  if (Date.now() < upstreamDegradedUntil) {
-    return c.json({ error: '上游仍在限流冷却中，请稍后再刷新' }, 503)
-  }
-
   try {
     // 店铺信息：近期抓过直接用缓存（把每次浏览的上游请求从 2 个减到 1 个）
     const cached = await db.prepare(
@@ -224,17 +209,6 @@ transfer.get('/source/list', async (c) => {
       labels: label ? [label] : [], type: keyword ? 4 : label ? 1 : 0, returnCount: 1,
     }, c.env)
     const rows = listEnv.data || []
-
-    // 降级判定以时间为准（惩罚池每次返回的旧数据不同，顺序随机，且可能混入个别新日期）：
-    // 超过半数条目的时间早于阈值 = 上游在打发旧数据。不能用单条最新时间，否则会被混入的新日期骗过。
-    const times = rows.map((r) => normalizeCreatedTime(r.createdTime)).filter((t): t is number => t !== null)
-    const recent = times.filter((t) => Date.now() - t <= STALE_LIST_THRESHOLD_MS).length
-    const stale = times.length > 0 && recent * 2 < times.length
-    if (stale) {
-      upstreamDegradedUntil = Date.now() + UPSTREAM_DEGRADED_COOLDOWN_MS
-      return c.json({ error: '上游暂时限流，返回了过期旧数据；已进入约 5 分钟冷却，请稍后刷新重试' }, 503)
-    }
-
     const items = await Promise.all(rows.map((row) => mapSourceItem(db, accountId, row)))
 
     return c.json({
