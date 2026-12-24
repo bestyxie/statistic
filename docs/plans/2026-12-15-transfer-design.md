@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS transfer_records (
 | `POST /transfer` | **单件搬运**，body `{source_uid, source_code, price, labels: string[], description, force?}`。服务端全流程：查重（有成功记录且非 force → 409 带历史）→ 建 `pending` 记录 → addProduct → 逐图下图/传图 → 挂标签（`addPersonProductsWithLabel`）→ `updateStatus` 上架 → 记录置 `success`；任一步失败 → `deleteArray` 清理 → 记录置 `failed_cleaned` + error |
 | `DELETE /transfer/shops/:uid` | 从店铺列表移除（记录保留） |
 
-图片上限 9 张（vendor 约束），单件约 22 个子请求，Cloudflare 50 上限内。
+图片上限 9 张（vendor 约束）：源图超过时只搬运前 9 张（`TRANSFER_MAX_PICS`），不再拒收；单件最多约 22 个子请求，Cloudflare 50 上限内。
 
 ## 页面设计（`packages/web/src/pages/transfer/`，顶级路由 `/transfer`）
 

@@ -456,3 +456,5 @@ export const TRANSFER_SERVICE_OPTIONS = [
 
 export const TRANSFER_DEFAULT_TERM = 1
 export const TRANSFER_DEFAULT_SERVICE_ID = '1'
+/** 搬运：单件商品最多上传的图片数（目标站 pictureCount 上限，超出只取源图前 N 张） */
+export const TRANSFER_MAX_PICS = 9

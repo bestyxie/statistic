@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { TRANSFER_MAX_PICS } from '@statistic/shared'
 import type { TransferShopLabel, TransferSourceProduct } from '@statistic/shared'
 import SearchableSelect from '../../../components/SearchableSelect'
 
@@ -136,7 +137,10 @@ export default function SourceProductGrid({
                 )}
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium text-gray-800">{p.price === null ? '—' : `¥${p.price}`}</span>
-                  <span className="text-xs text-gray-400">{p.picture_count} 张</span>
+                  <span className="text-xs text-gray-400">
+                    {p.picture_count} 张
+                    {p.picture_count > TRANSFER_MAX_PICS && <span className="text-amber-600 ml-1">（搬运前 {TRANSFER_MAX_PICS} 张）</span>}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <label className="inline-flex items-center gap-1 text-xs text-gray-500">

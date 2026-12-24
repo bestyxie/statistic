@@ -5,7 +5,7 @@ import { upstreamFetch, type UpstreamProxyEnv } from '../utils/proxy'
 import { buildYxcappHeaders } from '../utils/yxcapp'
 import { getYxcappCredentials } from '../utils/credentials'
 import type { RouteEnv } from '../utils/account'
-import { TRANSFER_DEFAULT_SERVICE_ID, TRANSFER_DEFAULT_TERM, TRANSFER_SERVICE_OPTIONS, TRANSFER_TERM_OPTIONS } from '../../../shared/src/index'
+import { TRANSFER_DEFAULT_SERVICE_ID, TRANSFER_DEFAULT_TERM, TRANSFER_MAX_PICS, TRANSFER_SERVICE_OPTIONS, TRANSFER_TERM_OPTIONS } from '../../../shared/src/index'
 import type { SourceShop, TransferRecord, TransferSourceProduct } from '../../../shared/src/index'
 
 const GXHY_STORE_API = 'https://gxhy1688.com/myStore/myStoreInfoV2.action?marketCode=gz'
@@ -304,11 +304,11 @@ transfer.post('/', async (c) => {
     return c.json({ error: err instanceof Error ? err.message : '源商品详情获取失败' }, 502)
   }
 
-  // 视频与张数限制（不建记录）
+  // 视频不支持；图片超过上限只搬运前 N 张（不建记录）
   if (detail.mediaType === 1) return c.json({ error: '暂不支持视频商品' }, 400)
-  const pics = detail.pics?.picList || []
-  const pictureCount = Math.max(detail.pictureCount || 0, pics.length)
-  if (pictureCount > 9) return c.json({ error: '图片数量超过 9 张上限' }, 400)
+  const pics = (detail.pics?.picList || []).slice(0, TRANSFER_MAX_PICS)
+  if (pics.length === 0) return c.json({ error: '源商品没有图片' }, 400)
+  const pictureCount = pics.length
 
   // 建待处理记录（重搬复用同一行覆盖）
   await db.prepare(

@@ -74,6 +74,18 @@ describe('SourceProductGrid', () => {
     expect(screen.getByText('上架 2026-11-29')).toBeInTheDocument()
   })
 
+  it('图片超过 9 张的卡片提示只搬运前 9 张', () => {
+    setup({ items: [item({ picture_count: 12 })] })
+    expect(screen.getByText('12 张')).toBeInTheDocument()
+    expect(screen.getByText('（搬运前 9 张）')).toBeInTheDocument()
+  })
+
+  it('图片不超过 9 张的卡片不显示截断提示', () => {
+    setup({ items: [item({ picture_count: 9 })] })
+    expect(screen.getByText('9 张')).toBeInTheDocument()
+    expect(screen.queryByText(/搬运前/)).toBeNull()
+  })
+
   it('无上架日期时不显示日期', () => {
     setup({ items: [item({ created_time: null })] })
     expect(screen.queryByTitle('商品上架时间')).toBeNull()

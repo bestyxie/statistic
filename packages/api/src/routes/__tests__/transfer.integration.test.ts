@@ -490,16 +490,59 @@ describe('POST /transfer', () => {
     expect(count?.cnt).toBe(0)
   })
 
-  it('图片超过 9 张返回 400', async () => {
+  it('图片超过 9 张时只搬运前 9 张', async () => {
+    const all = Array.from({ length: 12 }, (_, i) => `http://img/${i}.jpg`)
     fetchMock.mockImplementation(async (url: string) => {
-      if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow({ pictureCount: 12 }) } })
+      if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow({ pictureCount: 12, pics: { picList: all } }) } })
+      if (url === YXCAPP_ADD) return jsonResp({ success: true, data: { pid: 'new-pid', code: 'new-code-uuid', productCode: '1265240058' } })
+      if (all.includes(url)) return new Response('fake-jpeg-bytes')
+      if (url === YXCAPP_UPLOAD || url === YXCAPP_STATUS) return jsonResp({ success: true, data: null })
+      throw new Error('unexpected ' + url)
+    })
+
+    const res = await call({ ...baseBody, labels: [] })
+
+    expect(res.status).toBe(200)
+    const addCall = fetchMock.mock.calls.find((c) => c[0] === YXCAPP_ADD) as [string, RequestInit]
+    expect(JSON.parse(addCall[1].body as string)).toMatchObject({ pictureCount: '9' })
+    // 只下载、上传前 9 张，文件名按序号 0..8
+    const uploads = fetchMock.mock.calls.filter((c) => c[0] === YXCAPP_UPLOAD) as [string, RequestInit][]
+    expect(uploads.map(([, init]) => (init.body as FormData).get('name'))).toEqual(
+      Array.from({ length: 9 }, (_, i) => `${i}.jpg`),
+    )
+    const downloaded = fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && String(c[0]).startsWith('http://img/')).map((c) => c[0])
+    expect(downloaded).toEqual(all.slice(0, 9))
+  })
+
+  it('图片恰好 9 张时全部上传', async () => {
+    const all = Array.from({ length: 9 }, (_, i) => `http://img/${i}.jpg`)
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow({ pictureCount: 9, pics: { picList: all } }) } })
+      if (url === YXCAPP_ADD) return jsonResp({ success: true, data: { pid: 'new-pid', code: 'new-code-uuid', productCode: '1265240058' } })
+      if (all.includes(url)) return new Response('fake-jpeg-bytes')
+      if (url === YXCAPP_UPLOAD || url === YXCAPP_STATUS) return jsonResp({ success: true, data: null })
+      throw new Error('unexpected ' + url)
+    })
+
+    const res = await call({ ...baseBody, labels: [] })
+
+    expect(res.status).toBe(200)
+    const uploads = fetchMock.mock.calls.filter((c) => c[0] === YXCAPP_UPLOAD) as [string, RequestInit][]
+    expect(uploads).toHaveLength(9)
+  })
+
+  it('图片为空时拒绝搬运', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow({ pictureCount: 0, pics: null }) } })
       throw new Error('unexpected ' + url)
     })
 
     const res = await call(baseBody)
 
     expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: '图片数量超过 9 张上限' })
+    expect(await res.json()).toEqual({ error: '源商品没有图片' })
+    const count = await db.prepare('SELECT COUNT(*) as cnt FROM transfer_records').first<{ cnt: number }>()
+    expect(count?.cnt).toBe(0)
   })
 
   it('传图中途失败：清理半成品，记录 failed_cleaned，返回 502', async () => {
