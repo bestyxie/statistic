@@ -221,12 +221,14 @@ CREATE TABLE IF NOT EXISTS product_notes (
   FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
 
--- 搬运：源店铺（浏览过即存，按账号隔离）
+-- 搬运：源店铺（浏览过即存，按账号隔离；labels_cache/info_fetched_at 为店铺信息缓存，7 天内跳过店铺接口）
 CREATE TABLE IF NOT EXISTS source_shops (
   account_id TEXT NOT NULL DEFAULT 'default',
   uid TEXT NOT NULL,
   name TEXT NOT NULL,
   icon_url TEXT DEFAULT '',
+  labels_cache TEXT NOT NULL DEFAULT '[]',
+  info_fetched_at TEXT,
   last_used_at TEXT NOT NULL DEFAULT (datetime('now')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (account_id, uid)

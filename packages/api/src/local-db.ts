@@ -641,6 +641,18 @@ export class LocalD1 implements D1Database {
       CREATE INDEX IF NOT EXISTS idx_transfer_records_account ON transfer_records(account_id);
     `)
 
+    // Migrate: add shop info cache columns to source_shops if missing（浏览时 7 天内跳过店铺信息接口，降上游请求量）
+    const shopCols = this.db.exec("PRAGMA table_info('source_shops')")
+    const shopColNames = shopCols.length > 0 ? shopCols[0].values.map((col: unknown[]) => String(col[1])) : []
+    if (!shopColNames.includes('labels_cache')) {
+      this.db.run("ALTER TABLE source_shops ADD COLUMN labels_cache TEXT NOT NULL DEFAULT '[]'")
+      this.dirty = true
+    }
+    if (!shopColNames.includes('info_fetched_at')) {
+      this.db.run('ALTER TABLE source_shops ADD COLUMN info_fetched_at TEXT')
+      this.dirty = true
+    }
+
     if (changed) this.dirty = true
   }
 

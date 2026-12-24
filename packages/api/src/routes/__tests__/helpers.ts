@@ -5,7 +5,7 @@ import type { RouteEnv } from '../../utils/account'
 export async function fetchWithAccount(
   route: Hono<RouteEnv>,
   req: Request,
-  env: { DB: D1Database },
+  env: { DB: D1Database } & Pick<Partial<RouteEnv['Bindings']>, 'UPSTREAM_PROXY_URL' | 'UPSTREAM_PROXY_SECRET'>,
   accountId = 'default',
 ): Promise<Response> {
   const app = new Hono<RouteEnv>()

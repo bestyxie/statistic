@@ -23,8 +23,7 @@ app.onError((err, c) => {
   return c.json({ error: err.message, stack: err.stack?.slice(0, 200) }, 500)
 })
 
-// /transfer/source/probe 为临时诊断端点（排查生产源列表排序），定位后连同白名单条目一起删除
-const PUBLIC_AUTH_PATHS = new Set(['/api/auth/login', '/api/auth/setup', '/api/auth/check', '/api/transfer/source/probe'])
+const PUBLIC_AUTH_PATHS = new Set(['/api/auth/login', '/api/auth/setup', '/api/auth/check'])
 
 // JWT auth middleware
 app.use('*', async (c, next) => {

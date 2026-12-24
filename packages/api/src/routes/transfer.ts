@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { decodeWxtResponse, postWxt, WXT_KEY, WXT_USER_AGENT } from '../utils/wxt'
 import { encrypt } from '../utils/crypto'
+import { upstreamFetch, type UpstreamProxyEnv } from '../utils/proxy'
 import { buildYxcappHeaders } from '../utils/yxcapp'
 import { getYxcappCredentials } from '../utils/credentials'
 import type { RouteEnv } from '../utils/account'
@@ -37,6 +38,33 @@ interface VendorProductRow {
   userCode?: string
   createdTime?: number | null
   pics?: { picList?: string[] } | null
+}
+
+/** 列表响应里的店铺标签形状（也是 source_shops.labels_cache 的存储形状） */
+interface ShopLabelOption {
+  label_id: string
+  label_name: string
+  label_url: string
+  sort: number
+}
+
+// 上游 WAF 会按请求频率对生产出口做间歇性降级（列表返回多年前的旧数据，顺序随机且可能混入个别新日期）。
+// 检测到降级后进入冷却：窗口内直接报错、不发任何上游请求，避免频繁重试反而把惩罚一直续下去。
+// 模块级变量按 worker 实例隔离，窗口短（分钟级），无需跨实例共享。
+const UPSTREAM_DEGRADED_COOLDOWN_MS = 5 * 60_000
+let upstreamDegradedUntil = 0
+
+/** 店铺信息缓存有效期：窗口内重复浏览跳过店铺信息接口，每次浏览的上游请求从 2 个减到 1 个 */
+const SHOP_INFO_TTL_MS = 7 * 24 * 60 * 60_000
+
+/** 列表过期阈值：超过半数商品早于该时限即视为上游降级。WAF 惩罚池是多年前的旧数据，
+ *  真实店铺的合理停滞期极少超过一年，取一年给两侧都留足余量（滚动阈值，明年自动适用） */
+const STALE_LIST_THRESHOLD_MS = 365 * 24 * 60 * 60_000
+
+/** 把 "YYYY-MM-DD HH:MM:SS"（SQLite UTC）解析为时间戳，非法返回 NaN */
+function parseSqliteDatetime(value: string | null | undefined): number {
+  if (!value) return NaN
+  return new Date(value.replace(' ', 'T') + 'Z').getTime()
 }
 
 /** 源站列表/详情的 createdTime 比真实时间多 200 年（实测 2026-11-30 返回 2226-11-30）；2100 年后的减回，兼容上游修复 */
@@ -91,9 +119,9 @@ function toRecord(row: TransferRecordRow): TransferRecord {
   return { ...row, labels: JSON.parse(row.labels || '[]') }
 }
 
-/** 拉源商品详情（GET + wxt 密文响应；带 UA，无 UA 会被 gxhy1688 打 500） */
-async function fetchSourceDetail(code: string): Promise<VendorProductRow> {
-  const resp = await fetch(GXHY_DETAIL_API + code, { headers: { 'User-Agent': WXT_USER_AGENT } })
+/** 拉源商品详情（GET + wxt 密文响应；带 UA，无 UA 会被 gxhy1688 打 500；经中转时走中转） */
+async function fetchSourceDetail(code: string, env?: UpstreamProxyEnv): Promise<VendorProductRow> {
+  const resp = await upstreamFetch(GXHY_DETAIL_API + code, { headers: { 'User-Agent': WXT_USER_AGENT } }, env || {})
   const envelope = await decodeWxtResponse<{ product: VendorProductRow }>(resp)
   if (!envelope.success || !envelope.data?.product) {
     throw new Error(envelope.msg || '源商品不存在')
@@ -145,85 +173,74 @@ transfer.get('/source/list', async (c) => {
   const keyword = c.req.query('keyword') || ''
   const label = c.req.query('label') || ''
 
-  try {
-    // 店铺信息（手动解密以区分「店铺不存在」与网络错误）
-    const storeResp = await fetch(GXHY_STORE_API, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/wxt;charset=UTF-8', 'User-Agent': WXT_USER_AGENT },
-      body: encrypt({ userName: uid }, WXT_KEY),
-    })
-    const storeEnv = await decodeWxtResponse<{ user: { nickName?: string; iconUrl?: string }; userLabel?: { label_id: string; label_name: string; label_url?: string; sort?: number }[] }>(storeResp)
-    if (!storeEnv.success || !storeEnv.data?.user) {
-      return c.json({ error: storeEnv.msg || '店铺不存在' }, 400)
-    }
-    const name = storeEnv.data.user.nickName || uid
-    const iconUrl = storeEnv.data.user.iconUrl || ''
+  // 降级冷却中：直接报错，不打上游（防频繁重试把上游惩罚窗口一直续下去）
+  if (Date.now() < upstreamDegradedUntil) {
+    return c.json({ error: '上游仍在限流冷却中，请稍后再刷新' }, 503)
+  }
 
-    await db.prepare(
-      `INSERT INTO source_shops (account_id, uid, name, icon_url) VALUES (?, ?, ?, ?)
-       ON CONFLICT(account_id, uid) DO UPDATE SET name = ?, icon_url = ?, last_used_at = datetime('now')`
-    ).bind(accountId, uid, name, iconUrl, name, iconUrl).run()
+  try {
+    // 店铺信息：近期抓过直接用缓存（把每次浏览的上游请求从 2 个减到 1 个）
+    const cached = await db.prepare(
+      'SELECT name, icon_url, labels_cache, info_fetched_at FROM source_shops WHERE account_id = ? AND uid = ?'
+    ).bind(accountId, uid).first<{ name: string; icon_url: string; labels_cache: string; info_fetched_at: string | null }>()
+    const cachedAt = parseSqliteDatetime(cached?.info_fetched_at)
+    let name: string
+    let iconUrl: string
+    let shopLabels: ShopLabelOption[]
+    if (cached && Date.now() - cachedAt < SHOP_INFO_TTL_MS) {
+      name = cached.name
+      iconUrl = cached.icon_url
+      shopLabels = JSON.parse(cached.labels_cache || '[]')
+      await db.prepare("UPDATE source_shops SET last_used_at = datetime('now') WHERE account_id = ? AND uid = ?")
+        .bind(accountId, uid).run()
+    } else {
+      // 手动解密以区分「店铺不存在」与网络错误
+      const storeResp = await upstreamFetch(GXHY_STORE_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/wxt;charset=UTF-8', 'User-Agent': WXT_USER_AGENT },
+        body: encrypt({ userName: uid }, WXT_KEY),
+      }, c.env)
+      const storeEnv = await decodeWxtResponse<{ user: { nickName?: string; iconUrl?: string }; userLabel?: { label_id: string; label_name: string; label_url?: string; sort?: number }[] }>(storeResp)
+      if (!storeEnv.success || !storeEnv.data?.user) {
+        return c.json({ error: storeEnv.msg || '店铺不存在' }, 400)
+      }
+      name = storeEnv.data.user.nickName || uid
+      iconUrl = storeEnv.data.user.iconUrl || ''
+      shopLabels = (storeEnv.data.userLabel || []).map(({ label_id, label_name, label_url, sort }) => ({
+        label_id, label_name, label_url: label_url || '', sort: sort || 0,
+      }))
+      await db.prepare(
+        `INSERT INTO source_shops (account_id, uid, name, icon_url, labels_cache, info_fetched_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(account_id, uid) DO UPDATE SET
+           name = excluded.name, icon_url = excluded.icon_url,
+           labels_cache = excluded.labels_cache, info_fetched_at = datetime('now'), last_used_at = datetime('now')`
+      ).bind(accountId, uid, name, iconUrl, JSON.stringify(shopLabels)).run()
+    }
 
     // type 语义对齐源站：关键词搜索=4（否则 keyWord 被忽略）、标签过滤=1（传 label_id）、默认=0
     const listEnv = await postWxt<VendorProductRow[]>(GXHY_LIST_API, {
       keyWord: keyword, pageIndex: page - 1, pageSize, uid,
       labels: label ? [label] : [], type: keyword ? 4 : label ? 1 : 0, returnCount: 1,
-    })
+    }, c.env)
     const rows = listEnv.data || []
+
+    // 降级判定以时间为准（惩罚池每次返回的旧数据不同，顺序随机，且可能混入个别新日期）：
+    // 超过半数条目的时间早于阈值 = 上游在打发旧数据。不能用单条最新时间，否则会被混入的新日期骗过。
+    const times = rows.map((r) => normalizeCreatedTime(r.createdTime)).filter((t): t is number => t !== null)
+    const recent = times.filter((t) => Date.now() - t <= STALE_LIST_THRESHOLD_MS).length
+    const stale = times.length > 0 && recent * 2 < times.length
+    if (stale) {
+      upstreamDegradedUntil = Date.now() + UPSTREAM_DEGRADED_COOLDOWN_MS
+      return c.json({ error: '上游暂时限流，返回了过期旧数据；已进入约 5 分钟冷却，请稍后刷新重试' }, 503)
+    }
+
     const items = await Promise.all(rows.map((row) => mapSourceItem(db, accountId, row)))
 
     return c.json({
-      shop: {
-        uid, name, icon_url: iconUrl,
-        labels: (storeEnv.data.userLabel || []).map(({ label_id, label_name, label_url, sort }) => ({
-          label_id, label_name, label_url: label_url || '', sort: sort || 0,
-        })),
-      },
+      shop: { uid, name, icon_url: iconUrl, labels: shopLabels },
       items,
       has_more: rows.length === pageSize,
-    })
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '上游接口请求失败' }, 502)
-  }
-})
-
-// 临时诊断端点（排查生产源列表异常，定位后随测试一起删除）：
-// 无需登录，只读调上游列表（page 从 1 起），仅返回排序统计（首末 code/日期），不含任何用户数据。
-// variant 试不同请求特征，探测上游 WAF 按什么降级：plain(默认) / cookie(带假 JSESSIONID) / mobile(移动 UA) / zh(Accept-Language)
-transfer.get('/source/probe', async (c) => {
-  const uid = c.req.query('uid') || ''
-  if (!uid) return c.json({ error: '请提供店铺 uid' }, 400)
-  const page = Math.max(parseInt(c.req.query('page') || '1', 10) || 1, 1)
-  const variant = c.req.query('variant') || 'plain'
-  try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/wxt;charset=UTF-8',
-      'User-Agent': variant === 'mobile'
-        ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
-        : WXT_USER_AGENT,
-    }
-    if (variant === 'cookie') headers['Cookie'] = 'JSESSIONID=probe00000000000000000000'
-    if (variant === 'zh') headers['Accept-Language'] = 'zh-CN,zh;q=0.9'
-
-    const resp = await fetch(GXHY_LIST_API, {
-      method: 'POST',
-      headers,
-      body: encrypt({ keyWord: '', pageIndex: page - 1, pageSize: 50, uid, labels: [], type: 0, returnCount: 1 }, WXT_KEY),
-    })
-    const listEnv = await decodeWxtResponse<VendorProductRow[]>(resp)
-    if (!listEnv.success) throw new Error(listEnv.msg || '上游接口返回错误')
-    const rows = listEnv.data || []
-    const fmt = (t: number | null | undefined) => (typeof t === 'number' && Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : 'null')
-    const ts = rows.map((r) => r.createdTime).filter((t): t is number => typeof t === 'number')
-    const ascending = ts.length >= 2 && ts[0] < ts[ts.length - 1]
-    return c.json({
-      uid,
-      page,
-      variant,
-      rows: rows.length,
-      order: ts.length < 2 ? 'unknown' : ascending ? 'ASCENDING(异常：旧数据在前)' : 'DESCENDING(正常：最新在前)',
-      first: rows.slice(0, 3).map((r) => ({ code: r.code, date: fmt(r.createdTime) })),
-      last: rows.slice(-3).map((r) => ({ code: r.code, date: fmt(r.createdTime) })),
     })
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '上游接口请求失败' }, 502)
@@ -238,7 +255,7 @@ transfer.get('/source/detail', async (c) => {
   if (!code) return c.json({ error: '请提供商品 code' }, 400)
 
   try {
-    const product = await fetchSourceDetail(code)
+    const product = await fetchSourceDetail(code, c.env)
     return c.json({ product: await mapSourceItem(db, accountId, product) })
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '上游接口请求失败' }, 502)
@@ -308,7 +325,7 @@ transfer.post('/', async (c) => {
 
   let detail: VendorProductRow
   try {
-    detail = await fetchSourceDetail(body.source_code)
+    detail = await fetchSourceDetail(body.source_code, c.env)
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '源商品详情获取失败' }, 502)
   }

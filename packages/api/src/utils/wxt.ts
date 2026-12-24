@@ -1,4 +1,5 @@
 import { decryptToObject, encrypt } from './crypto'
+import { upstreamFetch, type UpstreamProxyEnv } from './proxy'
 
 /** gxhy1688 / yxcapp 生态共用的响应加密 key（AES-128-ECB） */
 export const WXT_KEY = 'wxtdefgabcdawn12'
@@ -21,12 +22,12 @@ export interface WxtEnvelope<T = unknown> {
  * 向 gxhy1688 发加密 POST：请求体 AES 加密（application/wxt），
  * 响应按 Content-Type 自动解密或直读 JSON，success=false 时抛错。
  */
-export async function postWxt<T = unknown>(url: string, params: unknown): Promise<WxtEnvelope<T>> {
-  const resp = await fetch(url, {
+export async function postWxt<T = unknown>(url: string, params: unknown, env?: UpstreamProxyEnv): Promise<WxtEnvelope<T>> {
+  const resp = await upstreamFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/wxt;charset=UTF-8', 'User-Agent': WXT_USER_AGENT },
     body: encrypt(params, WXT_KEY),
-  })
+  }, env || {})
   const envelope = await decodeWxtResponse<T>(resp)
   if (!envelope.success) {
     throw new Error(envelope.msg || '上游接口返回错误')

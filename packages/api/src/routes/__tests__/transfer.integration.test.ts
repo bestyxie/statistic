@@ -169,9 +169,12 @@ describe('GET /transfer/source/list', () => {
       description: '第一行 第二行 制表 回车',
     })
 
-    // 店铺已入库
-    const shop = await db.prepare('SELECT name, icon_url FROM source_shops WHERE uid = ?').bind(SRC_UID).first<{ name: string; icon_url: string }>()
-    expect(shop).toEqual({ name: '欧美皮具', icon_url: 'http://icon.png' })
+    // 店铺已入库（含标签缓存与抓取时间，供下次浏览跳过店铺接口）
+    const shop = await db.prepare('SELECT name, icon_url, labels_cache, info_fetched_at FROM source_shops WHERE uid = ?').bind(SRC_UID).first<{ name: string; icon_url: string; labels_cache: string; info_fetched_at: string }>()
+    expect(shop?.name).toBe('欧美皮具')
+    expect(shop?.icon_url).toBe('http://icon.png')
+    expect(JSON.parse(shop?.labels_cache || '[]')).toHaveLength(2)
+    expect(shop?.info_fetched_at).toBeTruthy()
 
     // 列表请求体为加密参数
     const listCall = fetchMock.mock.calls.find((c) => c[0] === GXHY_LIST) as [string, RequestInit]
@@ -561,120 +564,318 @@ describe('POST /transfer', () => {
   }
 })
 
-describe('GET /transfer/source/probe（临时诊断端点，定位生产排序问题后删除）', () => {
+describe('GET /transfer/source/list 上游降级检测与店铺信息缓存', () => {
   let db: LocalD1
+  let fetchMock: ReturnType<typeof vi.fn>
 
   beforeEach(async () => {
     db = await createInMemoryD1()
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  /** 降级冷却是模块级状态，每个用例重新加载模块保证独立 */
+  const loadRoutes = async () => {
+    vi.resetModules()
+    const mod = await import('../transfer')
+    return mod.default
+  }
+
+  const call = (routes: typeof transferRoutes, query: string) =>
+    fetchWithAccount(routes, new Request(`http://localhost/source/list${query}`), { DB: db })
+
+  /** WAF 惩罚池返回的过期旧数据（多数是多年前数据，夹杂少量较新日期） */
+  const degradedListResp = () => wxtResp({
+    success: true,
+    data: [
+      sourceRow({ code: 'old-1', createdTime: 1696900000000 }),
+      sourceRow({ code: 'old-2', createdTime: 1733277600000 }),
+      sourceRow({ code: 'old-3', createdTime: 1696900001000 }),
+    ],
+  })
+
+  it('上游返回过期旧数据（超过半数早于一年）→ 503 明确报错，不把旧数据当正常列表吐出', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return degradedListResp()
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(503)
+    const body = await res.json() as { error: string }
+    expect(body.error).toContain('限流')
+  })
+
+  it('降级进入冷却：冷却期内再次请求直接 503，一个上游请求都不发', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return degradedListResp()
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+    await call(routes, '?uid=' + SRC_UID)
+    const callsAfterFirst = fetchMock.mock.calls.length
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(503)
+    const body = await res.json() as { error: string }
+    expect(body.error).toContain('冷却')
+    expect(fetchMock.mock.calls.length).toBe(callsAfterFirst)
+  })
+
+  it('冷却窗口过后恢复正常：近期数据正常返回 200', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return degradedListResp()
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+    await call(routes, '?uid=' + SRC_UID)
+
+    vi.advanceTimersByTime(5 * 60_000 + 1000)
+    const now = Date.now()
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
+        sourceRow({ createdTime: now - 24 * 3600_000 }),
+        sourceRow({ code: 'older', createdTime: now - 48 * 3600_000 }),
+      ] })
+      throw new Error('unexpected ' + url)
+    })
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(200)
+    const body = await res.json() as { items: { code: string }[] }
+    expect(body.items.map((i) => i.code)).toEqual(['1259736886', 'older'])
+  })
+
+  it('时间戳相同（同日多条）在一年内，不误报降级', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
+        sourceRow({ createdTime: 1797000000000 }),
+        sourceRow({ code: 'same-day', createdTime: 1797000000000 }),
+      ] })
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('乱序的全旧数据（非升序但全是 2023 年）也按过期判定为降级 → 503', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      // 8月→1月→5月：整体不是升序，靠时间阈值才能识别
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
+        sourceRow({ code: 'a', createdTime: Date.UTC(2023, 7, 1) }),
+        sourceRow({ code: 'b', createdTime: Date.UTC(2023, 0, 1) }),
+        sourceRow({ code: 'c', createdTime: Date.UTC(2023, 4, 1) }),
+      ] })
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(503)
+    const body = await res.json() as { error: string }
+    expect(body.error).toContain('限流')
+  })
+
+  it('旧数据池混入个别新日期（过半仍是旧数据）也判降级 → 503', async () => {
+    const now = Date.now()
+    const day = 24 * 3600_000
+    const old = Array.from({ length: 49 }, (_, i) => sourceRow({
+      code: `old-${i}`,
+      createdTime: now - (i < 40 ? 3 : 2) * 365 * day,
+    }))
+    // 混入一条 30 天内的新日期，放到中间打乱顺序：单看最新时间会漏检
+    const rows = [
+      ...old.slice(0, 20),
+      sourceRow({ code: 'outlier', createdTime: now - 30 * day }),
+      ...old.slice(20),
+    ]
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: rows })
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(503)
+    const body = await res.json() as { error: string }
+    expect(body.error).toContain('限流')
+  })
+
+  it('多数条目在一年内、少量一年前的旧商品不算降级，正常返回 200', async () => {
+    const now = Date.now()
+    const day = 24 * 3600_000
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
+        sourceRow({ code: 'recent-1', createdTime: now - 30 * day }),
+        sourceRow({ code: 'recent-2', createdTime: now - 60 * day }),
+        sourceRow({ code: 'old-1', createdTime: now - 2 * 365 * day }),
+      ] })
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('停滞店铺（最新商品在一年以内，如 8 个月前）不算过期，正常返回 200', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [
+        sourceRow({ code: 'recent', createdTime: Date.now() - 8 * 30 * 24 * 3600_000 }),
+        sourceRow({ code: 'older', createdTime: Date.now() - 10 * 30 * 24 * 3600_000 }),
+      ] })
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('店铺信息缓存命中（7 天内）：跳过店铺接口，用缓存的名称与标签', async () => {
+    await db.prepare(
+      "INSERT INTO source_shops (uid, name, icon_url, labels_cache, info_fetched_at, last_used_at) VALUES (?, ?, ?, ?, datetime('now'), datetime('now', '-1 day'))"
+    ).bind(SRC_UID, '缓存店名', 'http://cached.png', JSON.stringify([
+      { label_id: 'l1', label_name: '缓存标签', label_url: '', sort: 2 },
+    ])).run()
+    // 店铺接口被调即抛错，证明走的是缓存
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [sourceRow()] })
+      throw new Error('unexpected store call ' + url)
+    })
+    const routes = await loadRoutes()
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(200)
+    const body = await res.json() as { shop: { name: string; icon_url: string; labels: { label_id: string }[] } }
+    expect(body.shop.name).toBe('缓存店名')
+    expect(body.shop.icon_url).toBe('http://cached.png')
+    expect(body.shop.labels).toEqual([{ label_id: 'l1', label_name: '缓存标签', label_url: '', sort: 2 }])
+    // 浏览行为仍刷新最近使用时间
+    const row = await db.prepare('SELECT last_used_at FROM source_shops WHERE uid = ?').bind(SRC_UID).first<{ last_used_at: string }>()
+    expect(row?.last_used_at).not.toBe(
+      (await db.prepare("SELECT datetime('now', '-1 day') as t").first<{ t: string }>())?.t
+    )
+  })
+
+  it('缓存过期（超过 7 天）：重新拉店铺信息并回写缓存', async () => {
+    await db.prepare(
+      "INSERT INTO source_shops (uid, name, icon_url, labels_cache, info_fetched_at, last_used_at) VALUES (?, ?, ?, '[]', datetime('now', '-8 day'), datetime('now', '-8 day'))"
+    ).bind(SRC_UID, '旧名', '').run()
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_STORE) return storeResp()
+      if (url === GXHY_LIST) return wxtResp({ success: true, data: [sourceRow()] })
+      throw new Error('unexpected ' + url)
+    })
+    const routes = await loadRoutes()
+
+    const res = await call(routes, '?uid=' + SRC_UID)
+
+    expect(res.status).toBe(200)
+    const body = await res.json() as { shop: { name: string; labels: { label_id: string }[] } }
+    expect(body.shop.name).toBe('欧美皮具')
+    expect(body.shop.labels.map((l) => l.label_id)).toEqual(['4190557', '4190391'])
+    const row = await db.prepare('SELECT labels_cache, info_fetched_at FROM source_shops WHERE uid = ?').bind(SRC_UID).first<{ labels_cache: string; info_fetched_at: string }>()
+    expect(JSON.parse(row?.labels_cache || '[]')).toHaveLength(2)
+    expect(row?.info_fetched_at).not.toBe(
+      (await db.prepare("SELECT datetime('now', '-8 day') as t").first<{ t: string }>())?.t
+    )
+  })
+})
+
+describe('上游中转（gxhy 出口绕行）', () => {
+  let db: LocalD1
+  let fetchMock: ReturnType<typeof vi.fn>
+
+  beforeEach(async () => {
+    db = await createInMemoryD1()
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  it('返回上游第 1 页排序统计：首末日期与升降序判定', async () => {
-    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
-      if (String(url).includes('getPersonProductByType')) {
-        return wxtResp({
-          success: true,
-          data: [
-            sourceRow({ code: 'old-1', createdTime: 1672531200000 }),
-            sourceRow({ code: 'mid-1', createdTime: 1735689600000 }),
-            sourceRow({ code: 'mid-2', createdTime: 1748736000000 }),
-            sourceRow({ code: 'new-1', createdTime: 1797000000000 }),
-          ],
-        })
-      }
-      throw new Error('unexpected ' + String(url))
+  /** 从代理 URL 里解出真实目标地址，复用按目标路由的 mock 写法 */
+  const targetOf = (url: string) => new URL(url).searchParams.get('url') || url
+
+  const PROXY_ENV = {
+    DB: undefined,
+    UPSTREAM_PROXY_URL: 'https://relay.example/',
+    UPSTREAM_PROXY_SECRET: 's3cret',
+  }
+
+  it('配置中转后：列表与店铺请求都经代理发出（带密钥头），响应正常解析', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const target = targetOf(url)
+      if (target === GXHY_STORE) return storeResp()
+      if (target === GXHY_LIST) return wxtResp({ success: true, data: [sourceRow()] })
+      throw new Error('unexpected ' + url)
     })
-    vi.stubGlobal('fetch', fetchMock)
 
     const res = await fetchWithAccount(
       transferRoutes,
-      new Request('http://localhost/source/probe?uid=probe-uid'),
-      { DB: db },
+      new Request('http://localhost/source/list?uid=' + SRC_UID),
+      { ...PROXY_ENV, DB: db },
     )
+
     expect(res.status).toBe(200)
-    const body = await res.json() as { uid: string; rows: number; order: string; first: { code: string; date: string }[]; last: { code: string; date: string }[] }
-    expect(body.uid).toBe('probe-uid')
-    expect(body.rows).toBe(4)
-    expect(body.order).toBe('ASCENDING(异常：旧数据在前)')
-    expect(body.first.map((i) => i.code)).toEqual(['old-1', 'mid-1', 'mid-2'])
-    expect(body.last.map((i) => i.code)).toEqual(['mid-1', 'mid-2', 'new-1'])
+    const body = await res.json() as { shop: { name: string }; items: { code: string }[] }
+    expect(body.shop.name).toBe('欧美皮具')
+    expect(body.items).toHaveLength(1)
+    // 上游调用全部经代理且带密钥
+    expect(fetchMock.mock.calls.length).toBe(2)
+    for (const [url, init] of fetchMock.mock.calls as [string, RequestInit][]) {
+      expect(url).toContain('https://relay.example/?url=')
+      expect(targetOf(url)).toContain('gxhy1688.com')
+      expect(new Headers(init.headers).get('x-proxy-secret')).toBe('s3cret')
+    }
   })
 
-  it('最新在前时判定为正常降序', async () => {
-    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
-      if (String(url).includes('getPersonProductByType')) {
-        return wxtResp({
-          success: true,
-          data: [sourceRow({ code: 'new-1', createdTime: 1797000000000 }), sourceRow({ code: 'old-1', createdTime: 1672531200000 })],
-        })
-      }
-      throw new Error('unexpected ' + String(url))
+  it('配置中转后：详情请求同样经代理发出', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const target = targetOf(url)
+      if (target === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow() } })
+      throw new Error('unexpected ' + url)
     })
-    vi.stubGlobal('fetch', fetchMock)
 
     const res = await fetchWithAccount(
       transferRoutes,
-      new Request('http://localhost/source/probe?uid=probe-uid'),
-      { DB: db },
+      new Request('http://localhost/source/detail?code=1259736886'),
+      { ...PROXY_ENV, DB: db },
     )
-    const body = await res.json() as { order: string }
-    expect(body.order).toBe('DESCENDING(正常：最新在前)')
-  })
 
-  it('page 参数映射为上游 pageIndex（page=3 → pageIndex=2），响应带回页码', async () => {
-    let sentPageIndex = -1
-    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (String(url).includes('getPersonProductByType')) {
-        sentPageIndex = (decryptToObject(String(init?.body), KEY) as { pageIndex: number }).pageIndex
-        return wxtResp({ success: true, data: [sourceRow({ createdTime: 1797000000000 }), sourceRow({ createdTime: 1672531200000 })] })
-      }
-      throw new Error('unexpected ' + String(url))
-    })
-    vi.stubGlobal('fetch', fetchMock)
-
-    const res = await fetchWithAccount(
-      transferRoutes,
-      new Request('http://localhost/source/probe?uid=probe-uid&page=3'),
-      { DB: db },
-    )
-    const body = await res.json() as { page: number; rows: number }
     expect(res.status).toBe(200)
-    expect(sentPageIndex).toBe(2)
-    expect(body.page).toBe(3)
-    expect(body.rows).toBe(2)
-  })
-
-  it('variant=cookie 请求带 Cookie 头并回显 variant', async () => {
-    let cookieHeader: string | undefined
-    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (String(url).includes('getPersonProductByType')) {
-        cookieHeader = (init?.headers as Record<string, string>).Cookie
-        return wxtResp({ success: true, data: [sourceRow({ createdTime: 1797000000000 }), sourceRow({ createdTime: 1672531200000 })] })
-      }
-      throw new Error('unexpected ' + String(url))
-    })
-    vi.stubGlobal('fetch', fetchMock)
-
-    const res = await fetchWithAccount(
-      transferRoutes,
-      new Request('http://localhost/source/probe?uid=probe-uid&variant=cookie'),
-      { DB: db },
-    )
-    const body = await res.json() as { variant: string }
-    expect(res.status).toBe(200)
-    expect(cookieHeader).toContain('JSESSIONID=')
-    expect(body.variant).toBe('cookie')
-  })
-
-  it('缺 uid 返回 400', async () => {
-    const res = await fetchWithAccount(
-      transferRoutes,
-      new Request('http://localhost/source/probe'),
-      { DB: db },
-    )
-    expect(res.status).toBe(400)
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('https://relay.example/?url=')
+    expect(targetOf(url)).toBe(GXHY_DETAIL + '1259736886')
   })
 })
