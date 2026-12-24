@@ -119,14 +119,24 @@ async function fetchSourceDetail(code: string, env?: UpstreamProxyEnv): Promise<
   return envelope.data.product
 }
 
-/** yxcapp 明文 JSON POST */
+/** yxcapp 明文 JSON POST（响应不是 JSON 时带上接口路径与正文片段，避免只剩一句解析错误） */
 async function postYxc<T = unknown>(url: string, body: unknown, headers: Record<string, string>): Promise<YxcEnvelope<T>> {
   const resp = await fetch(url, {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
   })
-  return await resp.json<YxcEnvelope<T>>()
+  return await readYxcJson<T>(resp, url)
+}
+
+/** 解析 yxcapp 响应；网关/WAF 偶发返回 HTML 时给出可定位的错误而不是 JSON 解析异常 */
+async function readYxcJson<T = unknown>(resp: Response, url: string): Promise<YxcEnvelope<T>> {
+  const text = await resp.text()
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(`yxcapp 返回非 JSON（HTTP ${resp.status}，${new URL(url).pathname}）：${text.slice(0, 120)}`)
+  }
 }
 
 // 历史店铺列表（含搬运成功数）
@@ -366,8 +376,9 @@ transfer.post('/', async (c) => {
       fd.append('authorizedCode', authorizedCode)
       fd.append('pc_private_product_flag', 'true')
       const up = await fetch(YXCAPP_UPLOAD_API, { method: 'POST', headers: { Cookie: creds.cookie }, body: fd })
-        .then((r) => r.json<YxcEnvelope>())
-      if (!up.success) throw new Error(up.msg || `第 ${i} 张图片上传失败`)
+        .then((r) => readYxcJson(r, YXCAPP_UPLOAD_API))
+        .catch((err: unknown) => { throw new Error(`第 ${i} 张图片上传失败：${err instanceof Error ? err.message : 'yxcapp 响应异常'}`) })
+      if (!up.success) throw new Error(`第 ${i} 张图片上传失败：${up.msg || 'yxcapp 未说明原因'}`)
     }
 
     // 3. 挂标签（addProduct 的 labels 参数无效，必须走专用端点）

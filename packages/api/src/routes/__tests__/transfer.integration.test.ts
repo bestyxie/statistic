@@ -573,6 +573,85 @@ describe('POST /transfer', () => {
     expect(fetchMock.mock.calls.some((c) => c[0] === YXCAPP_STATUS)).toBe(false)
   })
 
+  it('上传响应为 HTML 时报错指明接口、状态码与正文片段', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow() } })
+      if (url === YXCAPP_ADD) return jsonResp({ success: true, data: { pid: 'new-pid', code: 'new-code-uuid', productCode: '1265' } })
+      if (url === 'http://img/0.jpg') return new Response('fake')
+      if (url === YXCAPP_UPLOAD) return new Response('<!doctype html><html><head><title>502 Bad Gateway</title></head></html>', {
+        status: 502,
+        headers: { 'Content-Type': 'text/html' },
+      })
+      if (url === YXCAPP_DELETE) return jsonResp({ success: true, data: null })
+      throw new Error('unexpected ' + url)
+    })
+
+    const res = await call({ ...baseBody, labels: [] })
+
+    expect(res.status).toBe(502)
+    const body = await res.json() as { error: string; cleanup: string }
+    expect(body.error).toBe('第 0 张图片上传失败：yxcapp 返回非 JSON（HTTP 502，/fileUpload/upload.action）：<!doctype html><html><head><title>502 Bad Gateway</title></head></html>')
+    expect(body.cleanup).toBe('cleaned')
+  })
+
+  it('上传失败且上游给出原因时报错带上原因与张号', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow() } })
+      if (url === YXCAPP_ADD) return jsonResp({ success: true, data: { pid: 'new-pid', code: 'new-code-uuid', productCode: '1265' } })
+      if (url === 'http://img/0.jpg') return new Response('fake')
+      if (url === 'http://img/1.jpg') return new Response('fake')
+      if (url === YXCAPP_UPLOAD) return jsonResp({ success: false, msg: '文件过大' })
+      if (url === YXCAPP_DELETE) return jsonResp({ success: true, data: null })
+      throw new Error('unexpected ' + url)
+    })
+
+    const res = await call({ ...baseBody, labels: [] })
+
+    expect(res.status).toBe(502)
+    const body = await res.json() as { error: string }
+    expect(body.error).toBe('第 0 张图片上传失败：文件过大')
+  })
+
+  it('上架接口返回 HTML 时报错指明接口', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow() } })
+      if (url === YXCAPP_ADD) return jsonResp({ success: true, data: { pid: 'new-pid', code: 'new-code-uuid', productCode: '1265' } })
+      if (url === 'http://img/0.jpg' || url === 'http://img/1.jpg') return new Response('fake')
+      if (url === YXCAPP_UPLOAD) return jsonResp({ success: true, data: null })
+      if (url === YXCAPP_STATUS) return new Response('<html>busy</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+      if (url === YXCAPP_DELETE) return jsonResp({ success: true, data: null })
+      throw new Error('unexpected ' + url)
+    })
+
+    const res = await call({ ...baseBody, labels: [] })
+
+    expect(res.status).toBe(502)
+    const body = await res.json() as { error: string }
+    expect(body.error).toBe('yxcapp 返回非 JSON（HTTP 200，/personProduct/updateStatus.action）：<html>busy</html>')
+    expect(fetchMock.mock.calls.some((c) => c[0] === YXCAPP_DELETE)).toBe(true)
+  })
+
+  it('清理接口自身失败时不掩盖原始错误', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow() } })
+      if (url === YXCAPP_ADD) return jsonResp({ success: true, data: { pid: 'new-pid', code: 'new-code-uuid', productCode: '1265' } })
+      if (url === 'http://img/0.jpg' || url === 'http://img/1.jpg') return new Response('fake')
+      if (url === YXCAPP_UPLOAD) return jsonResp({ success: true, data: null })
+      if (url === YXCAPP_ATTACH) return new Response('<html>x</html>', { status: 503, headers: { 'Content-Type': 'text/html' } })
+      if (url === YXCAPP_DELETE) return new Response('<html>down</html>', { status: 503, headers: { 'Content-Type': 'text/html' } })
+      throw new Error('unexpected ' + url)
+    })
+
+    const res = await call(baseBody)
+
+    expect(res.status).toBe(502)
+    const body = await res.json() as { error: string; cleanup: string }
+    expect(body.error).toBe('yxcapp 返回非 JSON（HTTP 503，/personProduct/addPersonProductsWithLabel.action）：<html>x</html>')
+    // 清理也被调过（它自己的 HTML 响应被吞掉，不替换原始错误）
+    expect(fetchMock.mock.calls.some((c) => c[0] === YXCAPP_DELETE)).toBe(true)
+    expect(body.cleanup).toBe('cleaned')
+  })
+
   it('addProduct 失败（Cookie 失效）：记录 failed_cleaned，无需清理，返回 502', async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === GXHY_DETAIL + '1259736886') return wxtResp({ success: true, data: { product: sourceRow() } })
