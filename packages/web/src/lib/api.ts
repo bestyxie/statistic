@@ -209,8 +209,11 @@ export const api = {
     request<{ message: string }>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteProduct: (id: string) =>
     request<{ message: string }>(`/products/${id}`, { method: 'DELETE' }),
+  // 刷新（源站置顶）。两种入参：已入库商品传 id；相册页等直接展示第三方列表的商品传封面图地址
   refreshProducts: (productIds: string[]) =>
     request<{ success: boolean; count: number; refreshed_at: string }>('/products/refresh', { method: 'POST', body: JSON.stringify({ product_ids: productIds }) }),
+  refreshProductsByImages: (images: string[]) =>
+    request<{ success: boolean; count: number; refreshed_at: string }>('/products/refresh', { method: 'POST', body: JSON.stringify({ images }) }),
   importDailyProducts: (params?: { label_id?: string; keyword?: string; date?: string; page?: number; page_size?: number; shop_id?: string }) =>
     request<DailyProductsResult>('/products/daily', { method: 'POST', body: JSON.stringify(params || {}) }),
 
@@ -347,8 +350,9 @@ export const api = {
     request<PriceCompareResult>(`/products/${productId}/price-compare`, { method: 'POST' }),
   priceCompareByImage: (imageUrl: string, price: number | null) =>
     request<PriceCompareResult>('/products/price-compare', { method: 'POST', body: JSON.stringify({ image_url: imageUrl, price }) }),
-  updateProductPrice: (productId: string, price: number) =>
-    request<{ price: number }>(`/products/${productId}/price`, { method: 'POST', body: JSON.stringify({ price }) }),
+  // 改源站价格，按商品 code；本地库价格不动
+  updateProductPrice: (code: string, price: number) =>
+    request<{ price: number }>('/products/price', { method: 'POST', body: JSON.stringify({ code, price }) }),
 
   // Transfer（搬图）
   getTransferShops: () =>

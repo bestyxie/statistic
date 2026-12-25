@@ -27,12 +27,14 @@ function imageCountOf(product: DailyProduct): number {
   return coverOf(product) ? 1 : 0
 }
 
-function toCompareTarget(product: DailyProduct): PriceCompareTarget {
+// 列表商品不一定入库，一律按封面图直比；现价由列表行带入
+function toCompareTarget(product: DailyProduct, currentPrice: number | null): PriceCompareTarget {
   return {
-    id: product.product_id,
-    image_url: product.imageUrl,
+    id: null,
+    image_url: coverOf(product),
     description: product.description,
     sku: product.code,
+    sourcePrice: currentPrice,
   }
 }
 
@@ -60,16 +62,17 @@ export default function Album() {
   const [compareTarget, setCompareTarget] = useState<PriceCompareTarget | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const [batchRefreshing, setBatchRefreshing] = useState(false)
+  // 选中与改价覆盖都以商品 code 为 key：列表商品不一定入库，不能用本地商品 id
   const [priceOverrides, setPriceOverrides] = useState<Record<string, number | undefined>>({})
   const [editTarget, setEditTarget] = useState<PriceEditTarget | null>(null)
   const [selected, setSelected] = useState<Map<string, { label: string; price: number | null }>>(new Map())
   const [batchTargets, setBatchTargets] = useState<BatchPriceTarget[] | null>(null)
 
   const handleRefresh = async (product: DailyProduct) => {
-    if (!product.product_id) return
+    if (!coverOf(product)) return
     setRefreshingId(product.id)
     try {
-      const res = await api.refreshProducts([product.product_id])
+      const res = await api.refreshProductsByImages([coverOf(product)])
       message.success(`刷新成功，共刷新 ${res.count} 个商品`)
     } catch (err: unknown) {
       message.error(err instanceof Error ? err.message : '刷新失败')
@@ -79,15 +82,16 @@ export default function Album() {
   }
 
   const handleBatchRefresh = async () => {
-    const ids = Array.from(selected.keys())
-    if (ids.length === 0 || batchRefreshing) return
+    const codes = Array.from(selected.keys())
+    if (codes.length === 0 || batchRefreshing) return
     setBatchRefreshing(true)
     try {
-      const res = await api.refreshProducts(ids)
+      const images = items.filter((p) => selected.has(p.code)).map(coverOf)
+      const res = await api.refreshProductsByImages(images)
       message.success(`刷新成功，共刷新 ${res.count} 个商品`)
       setSelected((prev) => {
         const next = new Map(prev)
-        for (const id of ids) next.delete(id)
+        for (const code of codes) next.delete(code)
         return next
       })
     } catch (err: unknown) {
@@ -97,20 +101,21 @@ export default function Album() {
     }
   }
 
-  const selectableItems = items.filter((p) => p.product_id)
-  const allSelected = selectableItems.length > 0 && selectableItems.every((p) => selected.has(p.product_id))
+  // 没有 code 的上游行无法定位商品，不能选
+  const selectableItems = items.filter((p) => p.code)
+  const allSelected = selectableItems.length > 0 && selectableItems.every((p) => selected.has(p.code))
 
   const toggleSelect = (product: DailyProduct) => {
-    if (!product.product_id) return
-    const id = product.product_id
+    if (!product.code) return
+    const code = product.code
     setSelected((prev) => {
       const next = new Map(prev)
-      if (next.has(id)) {
-        next.delete(id)
+      if (next.has(code)) {
+        next.delete(code)
       } else {
-        next.set(id, {
+        next.set(code, {
           label: product.description || product.title || product.code,
-          price: priceOverrides[id] ?? product.price,
+          price: priceOverrides[code] ?? product.price,
         })
       }
       return next
@@ -121,12 +126,12 @@ export default function Album() {
     setSelected((prev) => {
       const next = new Map(prev)
       if (allSelected) {
-        for (const p of selectableItems) next.delete(p.product_id)
+        for (const p of selectableItems) next.delete(p.code)
       } else {
         for (const p of selectableItems) {
-          next.set(p.product_id, {
+          next.set(p.code, {
             label: p.description || p.title || p.code,
-            price: priceOverrides[p.product_id] ?? p.price,
+            price: priceOverrides[p.code] ?? p.price,
           })
         }
       }
@@ -194,10 +199,10 @@ export default function Album() {
               <div className="flex flex-wrap items-center gap-3 border-b border-blue-100 bg-blue-50 px-5 py-3">
                 <span className="text-sm text-blue-700">已选 {selected.size} 个商品</span>
                 <button
-                  onClick={() => setBatchTargets(Array.from(selected.entries()).map(([productId, info]) => ({
-                    productId,
+                  onClick={() => setBatchTargets(Array.from(selected.entries()).map(([code, info]) => ({
+                    code,
                     label: info.label,
-                    currentPrice: priceOverrides[productId] ?? info.price,
+                    currentPrice: priceOverrides[code] ?? info.price,
                   })))}
                   className="px-3 py-1.5 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700"
                 >批量改价</button>
@@ -237,21 +242,18 @@ export default function Album() {
                   {items.map((p) => {
                     const cover = coverOf(p)
                     const count = imageCountOf(p)
-                    const price = p.product_id ? (priceOverrides[p.product_id] ?? p.price) : p.price
+                    const price = priceOverrides[p.code] ?? p.price
                     return (
-                      <tr key={p.id} className={`border-b border-gray-100 hover:bg-gray-50 ${p.product_id && selected.has(p.product_id) ? 'bg-blue-50' : ''}`}>
+                      <tr key={p.id} className={`border-b border-gray-100 hover:bg-gray-50 ${selected.has(p.code) ? 'bg-blue-50' : ''}`}>
                         <td className="py-3 px-3 text-center">
-                          {p.product_id ? (
-                            <input
-                              type="checkbox"
-                              checked={selected.has(p.product_id)}
-                              onChange={() => toggleSelect(p)}
-                              className="rounded border-gray-300"
-                              aria-label={`选择 ${p.code}`}
-                            />
-                          ) : (
-                            <input type="checkbox" disabled className="rounded border-gray-300" aria-label="不可选择" />
-                          )}
+                          <input
+                            type="checkbox"
+                            checked={selected.has(p.code)}
+                            onChange={() => toggleSelect(p)}
+                            disabled={!p.code}
+                            className="rounded border-gray-300"
+                            aria-label={p.code ? `选择 ${p.code}` : '不可选择'}
+                          />
                         </td>
                         <td className="py-3 px-5">
                           {cover ? (
@@ -282,24 +284,37 @@ export default function Album() {
                         <td className="py-3 px-5 text-right text-gray-600">{price === null ? '-' : `¥${price}`}</td>
                         <td className="py-3 px-5 text-right text-gray-500 whitespace-nowrap">{formatDate(p.createdTime)}</td>
                         <td className="py-3 px-5 text-right whitespace-nowrap">
+                          {/* 统计读本地访问数据：未入库的商品没有，按钮禁用并说明原因 */}
                           {p.product_id ? (
+                            <button onClick={() => setStatId(p.product_id)} className="text-green-600 hover:text-green-800 mr-3">统计</button>
+                          ) : (
+                            <HoverPopup side="bottom-right" popup={<div className="px-2 py-1 text-xs text-white bg-gray-800 rounded whitespace-nowrap">该商品没有访问数据</div>}>
+                              <span className="inline-block mr-3 text-gray-300 cursor-not-allowed select-none" aria-disabled="true">统计</span>
+                            </HoverPopup>
+                          )}
+                          {!p.code ? (
+                            <span className="text-gray-300">-</span>
+                          ) : (
                             <>
-                              <button onClick={() => setStatId(p.product_id)} className="text-green-600 hover:text-green-800 mr-3">统计</button>
                               <button
-                                onClick={() => setEditTarget({ productId: p.product_id, currentPrice: price })}
+                                onClick={() => setEditTarget({ code: p.code, currentPrice: price })}
                                 className="text-blue-600 hover:text-blue-800 mr-3"
                               >改价</button>
-                              <button onClick={() => setCompareTarget(toCompareTarget(p))} className="text-cyan-600 hover:text-cyan-800 mr-3">比价</button>
+                              <button
+                                onClick={() => setCompareTarget(toCompareTarget(p, price))}
+                                disabled={!coverOf(p)}
+                                title={coverOf(p) ? undefined : '该商品没有封面图，无法比价'}
+                                className="text-cyan-600 hover:text-cyan-800 mr-3 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:text-gray-300"
+                              >比价</button>
                               <button
                                 onClick={() => handleRefresh(p)}
-                                disabled={refreshingId === p.id || batchRefreshing}
-                                className="text-orange-600 hover:text-orange-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                                disabled={refreshingId === p.id || batchRefreshing || !coverOf(p)}
+                                title={coverOf(p) ? undefined : '该商品没有封面图，无法刷新'}
+                                className="text-orange-600 hover:text-orange-800 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:text-gray-300"
                               >
                                 {refreshingId === p.id ? '刷新中...' : '刷新'}
                               </button>
                             </>
-                          ) : (
-                            <span className="text-gray-300">-</span>
                           )}
                         </td>
                       </tr>
@@ -342,8 +357,7 @@ export default function Album() {
           target={editTarget}
           onClose={() => setEditTarget(null)}
           onUpdated={(newPrice) => {
-            const productId = editTarget.productId
-            setPriceOverrides((prev) => ({ ...prev, [productId]: newPrice }))
+            setPriceOverrides((prev) => ({ ...prev, [editTarget.code]: newPrice }))
           }}
         />
       )}

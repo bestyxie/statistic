@@ -5,7 +5,8 @@ import Modal from './ui/Modal'
 
 /** 发起改价所需的最小商品信息 */
 export interface PriceEditTarget {
-  productId: string
+  /** 商品 code（源站商品编码），改价按它定位商品 */
+  code: string
   currentPrice: number | null
 }
 
@@ -29,7 +30,7 @@ export default function PriceEditModal({ target, onClose, onUpdated }: Props) {
     setSaving(true)
     setError('')
     try {
-      await api.updateProductPrice(target.productId, newPrice)
+      await api.updateProductPrice(target.code, newPrice)
       onUpdated(newPrice)
       onClose()
     } catch (err: unknown) {

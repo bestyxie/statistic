@@ -48,7 +48,7 @@ describe('POST /products/daily', () => {
       body: JSON.stringify(body),
     }), { DB: database })
 
-  it('按标签/关键词/日期请求上游并入库', async () => {
+  it('按标签/关键词/日期请求上游，且只读不写库', async () => {
     fetchMock.mockResolvedValue(upstreamResponse([upstreamRow()], { day_upload: '12', mouth_upload: '30' }))
 
     const res = await call({
@@ -74,7 +74,7 @@ describe('POST /products/daily', () => {
       page: 2,
       page_size: 15,
       has_more: false,
-      imported: 1,
+      imported: 0,
       shop_id: 'shop-1',
       info: { day_upload: '12', mouth_upload: '30' },
     })
@@ -90,7 +90,8 @@ describe('POST /products/daily', () => {
       shopCode: '23923',
       createdTime: 1796795960000,
     })
-    expect(body.items[0].product_id).toBeTruthy()
+    // 浏览列表不产生任何 D1 写入，未入库的商品 product_id 为空
+    expect(body.items[0].product_id).toBe('')
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
@@ -105,18 +106,12 @@ describe('POST /products/daily', () => {
       holder: '79fdffdf554a48559b505e136a79d090',
     })
 
-    const saved = await db.prepare('SELECT name, image_url, description, sku, price FROM products WHERE shop_id = ? AND sku = ?')
-      .bind('shop-1', '1260856249').first<{ name: string; image_url: string; description: string; sku: string; price: string }>()
-    expect(saved).toEqual({
-      name: '标题',
-      image_url: 'http://img/0.jpg',
-      description: '商品描述',
-      sku: '1260856249',
-      price: '1400',
-    })
+    // 列表只读：不写 products，也不写商品-标签关联
+    const count = await db.prepare('SELECT COUNT(*) as cnt FROM products').first<{ cnt: number }>()
+    expect(count?.cnt).toBe(0)
   })
 
-  it('同一店铺同一 sku 重复入库时更新而非新增', async () => {
+  it('商品已在库中时回填其本地 id（供统计入口判断有无访问数据），且不改动已有行', async () => {
     await db.prepare("INSERT INTO products (id, shop_id, name, sku, price) VALUES (?, ?, ?, ?, ?)")
       .bind('old-id', 'shop-1', '旧标题', '1260856249', '100').run()
     fetchMock.mockResolvedValue(upstreamResponse([upstreamRow()]))
@@ -124,43 +119,51 @@ describe('POST /products/daily', () => {
     const res = await call({ shop_id: 'shop-1' })
 
     expect(res.status).toBe(200)
-    const count = await db.prepare('SELECT COUNT(*) as cnt FROM products').first<{ cnt: number }>()
-    expect(count?.cnt).toBe(1)
-    const saved = await db.prepare('SELECT id, price FROM products WHERE sku = ?').bind('1260856249').first<{ id: string; price: string }>()
-    expect(saved).toEqual({ id: 'old-id', price: '1400' })
+    const body = await res.json() as { items: { product_id: string; code: string }[] }
+    expect(body.items[0].product_id).toBe('old-id')
+    // 只读取，不因浏览而更新名称/价格
+    const saved = await db.prepare('SELECT id, name, price FROM products WHERE sku = ?').bind('1260856249')
+      .first<{ id: string; name: string; price: string }>()
+    expect(saved).toEqual({ id: 'old-id', name: '旧标题', price: '100' })
   })
 
-  it('选择标签时建立商品-标签关联', async () => {
-    await db.prepare("INSERT INTO product_labels (label_id, label_name) VALUES (?, ?)").bind('3362625', '宝可梦').run()
+  it('只按当前店铺匹配已有商品：其他店铺的同 sku 商品不回填', async () => {
+    await db.prepare("INSERT INTO shops (id, name) VALUES (?, ?)").bind('shop-2', 'Shop 2').run()
+    await db.prepare("INSERT INTO products (id, shop_id, name, sku) VALUES (?, ?, ?, ?)")
+      .bind('other-id', 'shop-2', '别店商品', '1260856249').run()
     fetchMock.mockResolvedValue(upstreamResponse([upstreamRow()]))
 
-    await call({ label_id: '3362625', shop_id: 'shop-1' })
+    const res = await call({ shop_id: 'shop-1' })
 
-    const relation = await db.prepare(
-      `SELECT plr.label_id FROM product_label_relations plr
-       JOIN products p ON p.id = plr.product_id WHERE p.sku = ?`
-    ).bind('1260856249').first<{ label_id: string }>()
-    expect(relation?.label_id).toBe('3362625')
+    const body = await res.json() as { items: { product_id: string }[] }
+    expect(body.items[0].product_id).toBe('')
   })
 
-  it('标签在本地不存在时不建立关联', async () => {
-    fetchMock.mockResolvedValue(upstreamResponse([upstreamRow()]))
+  it('一页内已入库与未入库的商品各得正确的 product_id', async () => {
+    await db.prepare("INSERT INTO products (id, shop_id, name, sku) VALUES (?, ?, ?, ?)")
+      .bind('id-a', 'shop-1', 'A', 'code-a').run()
+    fetchMock.mockResolvedValue(upstreamResponse([
+      upstreamRow({ id: 'p-a', code: 'code-a' }),
+      upstreamRow({ id: 'p-b', code: 'code-b' }),
+      upstreamRow({ id: 'p-c', code: 'code-c' }),
+    ]))
 
-    await call({ label_id: 'not-exist', shop_id: 'shop-1' })
+    const body = await (await call({ shop_id: 'shop-1' })).json() as { items: { code: string; product_id: string }[] }
 
-    const count = await db.prepare('SELECT COUNT(*) as cnt FROM product_label_relations').first<{ cnt: number }>()
-    expect(count?.cnt).toBe(0)
+    expect(body.items.map((i) => [i.code, i.product_id])).toEqual([
+      ['code-a', 'id-a'],
+      ['code-b', ''],
+      ['code-c', ''],
+    ])
   })
 
-  it('未传 shop_id 时入库到默认店铺（第一个）', async () => {
+  it('未传 shop_id 时使用默认店铺（第一个）', async () => {
     fetchMock.mockResolvedValue(upstreamResponse([upstreamRow()]))
 
     const res = await call()
 
     expect(res.status).toBe(200)
     expect((await res.json() as { shop_id: string }).shop_id).toBe('shop-1')
-    const saved = await db.prepare('SELECT shop_id FROM products WHERE sku = ?').bind('1260856249').first<{ shop_id: string }>()
-    expect(saved?.shop_id).toBe('shop-1')
   })
 
   it('没有店铺时返回 400', async () => {
@@ -189,7 +192,7 @@ describe('POST /products/daily', () => {
     const body = await (await call({ page_size: 2 })).json() as { has_more: boolean; imported: number }
 
     expect(body.has_more).toBe(true)
-    expect(body.imported).toBe(2)
+    expect(body.imported).toBe(0)
   })
 
   it('缺省 date 时不加日期过滤（startTime/endTime 为空）且 labelId 为空数组', async () => {
@@ -208,15 +211,13 @@ describe('POST /products/daily', () => {
     })
   })
 
-  it('缺少 code 的条目跳过入库', async () => {
+  it('缺少 code 的条目 product_id 为空', async () => {
     fetchMock.mockResolvedValue(upstreamResponse([upstreamRow({ code: '' })]))
 
     const body = await (await call()).json() as { imported: number; items: Record<string, unknown>[] }
 
     expect(body.imported).toBe(0)
-    expect(body.items[0]).toMatchObject({ product_id: '', shop_id: '' })
-    const count = await db.prepare('SELECT COUNT(*) as cnt FROM products').first<{ cnt: number }>()
-    expect(count?.cnt).toBe(0)
+    expect(body.items[0]).toMatchObject({ product_id: '', shop_id: 'shop-1' })
   })
 
   it('返回上游商品的全部图片（供相册展示），首张作为封面', async () => {
@@ -255,8 +256,6 @@ describe('POST /products/daily', () => {
       shopCode: '',
       createdTime: null,
     })
-    const saved = await db.prepare('SELECT name, price FROM products WHERE sku = ?').bind('code-3').first<{ name: string; price: string }>()
-    expect(saved).toEqual({ name: 'code-3', price: '' })
   })
 
   it('上游返回 success=false 时透传错误信息', async () => {
@@ -284,5 +283,37 @@ describe('POST /products/daily', () => {
 
     expect(res.status).toBe(502)
     expect(await res.json()).toEqual({ error: '上游商品接口请求失败' })
+  })
+
+  // 请求一页商品，返回这次请求期间发出的全部 SQL 语句（每次单独 spy，避免调用记录累计）
+  async function statementsForPage(pageSize: number): Promise<string[]> {
+    const rows = Array.from({ length: pageSize }, (_, i) => upstreamRow({ id: `p-${i}`, code: `code-${i}` }))
+    fetchMock.mockResolvedValue(upstreamResponse(rows))
+    const prepare = vi.spyOn(db, 'prepare')
+    try {
+      await call({ shop_id: 'shop-1', page_size: pageSize })
+      return prepare.mock.calls.map(([sql]) => sql)
+    } finally {
+      prepare.mockRestore()
+    }
+  }
+
+  it('整页不写库：发出的全部是 SELECT', async () => {
+    const statements = await statementsForPage(30)
+
+    expect(statements.length).toBeGreaterThan(0)
+    expect(statements.every((sql) => /^\s*SELECT/i.test(sql))).toBe(true)
+  })
+
+  it('查询次数不随页大小增长：固定 3 条，已入库商品用一次批量查询取回', async () => {
+    const small = await statementsForPage(3)
+    const large = await statementsForPage(30)
+
+    // 逐条入库时每件商品是 1 写 + 2 次回查，30 件就是 90 条语句
+    expect(small).toHaveLength(3)
+    expect(large).toHaveLength(3)
+    expect(large[0]).toMatch(/^\s*SELECT id FROM shops/)
+    expect(large[1]).toMatch(/^\s*SELECT yxcapp_holder, yxcapp_cookie FROM account_credentials/)
+    expect(large[2]).toMatch(/FROM products WHERE account_id = \? AND shop_id = \? AND sku IN \(\?(?:,\?){29}\)/)
   })
 })

@@ -109,7 +109,8 @@ describe('PriceCompareDrawer', () => {
     fireEvent.change(screen.getByLabelText('新价格'), { target: { value: '128' } })
     fireEvent.click(screen.getByRole('button', { name: '确 定' }))
 
-    await waitFor(() => expect(api.updateProductPrice).toHaveBeenCalledWith('p-1', 128))
+    // 改价按商品 code（源站商品编码），不再用本地商品 id
+    await waitFor(() => expect(api.updateProductPrice).toHaveBeenCalledWith('SKU-1', 128))
     // 弹窗关闭、本店价格显示新价
     await waitFor(() => expect(screen.queryByLabelText('新价格')).toBeNull())
     expect(screen.getAllByText('¥128').length).toBeGreaterThan(0)
@@ -125,7 +126,7 @@ describe('PriceCompareDrawer', () => {
     expect(screen.getByText('调整后价格：¥170')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '确 定' }))
 
-    await waitFor(() => expect(api.updateProductPrice).toHaveBeenCalledWith('p-1', 170))
+    await waitFor(() => expect(api.updateProductPrice).toHaveBeenCalledWith('SKU-1', 170))
     await waitFor(() => expect(screen.queryByLabelText('新价格')).toBeNull())
     expect(screen.getAllByText('¥170').length).toBeGreaterThan(0)
   })
@@ -141,7 +142,7 @@ describe('PriceCompareDrawer', () => {
 
     await waitFor(() => expect(screen.getByText('服务器繁忙，请稍后再试！')).toBeInTheDocument())
     expect(screen.getByLabelText('新价格')).toBeInTheDocument()
-    expect(api.updateProductPrice).toHaveBeenCalledWith('p-1', 99)
+    expect(api.updateProductPrice).toHaveBeenCalledWith('SKU-1', 99)
   })
 
   it('价格为空或非正数时确定按钮禁用，取消直接关闭', async () => {
@@ -162,6 +163,13 @@ describe('PriceCompareDrawer', () => {
     expect(api.updateProductPrice).not.toHaveBeenCalled()
   })
 
+  it('入库商品没有 sku（手动建的商品）时不出现改价入口，避免点了必然失败', async () => {
+    render(<PriceCompareDrawer product={{ ...product, sku: '' }} onClose={() => {}} />)
+    await waitFor(() => expect(screen.getByText('档口甲')).toBeInTheDocument())
+
+    expect(screen.queryByRole('button', { name: '改价' })).toBeNull()
+  })
+
   it('源站商品（无 id）按图直比：调 priceCompareByImage，不出现改价入口', async () => {
     vi.mocked(api.priceCompareByImage).mockResolvedValue(result)
     render(
@@ -175,6 +183,8 @@ describe('PriceCompareDrawer', () => {
     expect(api.priceCompare).not.toHaveBeenCalled()
     expect(await screen.findByText('档口甲')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '改价' })).toBeNull()
+    // 比价结果里的「本店价格」用调用方传入的现价
+    expect(screen.getByText('¥160')).toBeInTheDocument()
   })
 
   it('点复制 uid 把 holder 写入剪贴板；无 uid 的行不渲染按钮', async () => {

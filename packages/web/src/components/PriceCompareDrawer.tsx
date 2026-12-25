@@ -53,7 +53,7 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
       setResult(null)
       setLocalPrice(null)
       try {
-        // 入库商品按 D1 id 比（可改价）；源站商品按首图直比
+        // 入库商品按 D1 id 比（用库里的价格快照）；未入库商品按首图直比、现价由调用方传入
         setResult(product.id !== null
           ? await api.priceCompare(product.id)
           : await api.priceCompareByImage(product.image_url, product.sourcePrice ?? null))
@@ -92,9 +92,10 @@ export default function PriceCompareDrawer({ product, onClose }: Props) {
             <p className="text-sm text-gray-800 truncate">{product?.description || '-'}</p>
             <p className="text-sm text-gray-500 mt-1">
               本店价格 <span className="font-medium text-gray-700">{myPrice !== null ? `¥${myPrice}` : '—'}</span>
-              {product?.id && (
+              {/* 改价按商品 code 调源站：没有 code（手动建的商品可能没填）时不提供入口 */}
+              {product?.id && product.sku && (
                 <button
-                  onClick={() => product.id && setEditTarget({ productId: product.id, currentPrice: myPrice })}
+                  onClick={() => setEditTarget({ code: product.sku, currentPrice: myPrice })}
                   className="ml-2 text-xs text-blue-600 hover:text-blue-700 hover:underline"
                 >改价</button>
               )}

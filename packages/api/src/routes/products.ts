@@ -55,10 +55,6 @@ products.post('/daily', async (c) => {
     return c.json({ error: '请先创建店铺' }, 400)
   }
 
-  const labelExists = labelId
-    ? await db.prepare('SELECT label_id FROM product_labels WHERE account_id = ? AND label_id = ?').bind(accountId, labelId).first()
-    : null
-
   const creds = await getYxcappCredentials(db, accountId)
   if (!creds.holder || !creds.cookie) {
     return c.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, 400)
@@ -114,34 +110,19 @@ products.post('/daily', async (c) => {
     }
   })
 
-  // 入库：按 shop_id + sku 去重 upsert；选了标签时同时建立商品-标签关联
-  let imported = 0
+  // 列表只读不写库：浏览相册不产生 D1 写入，商品只在统计导入等动作发生时才入库。
+  // product_id 仅用于判断该商品是否已有访问数据（有则可打开统计），一次批量查询取回。
+  const codes = items.filter((item) => item.code).map((item) => item.code)
+  const existing = new Map<string, string>()
+  if (codes.length > 0) {
+    const rows = await db.prepare(
+      `SELECT id, sku FROM products WHERE account_id = ? AND shop_id = ? AND sku IN (${codes.map(() => '?').join(',')})`
+    ).bind(accountId, shop.id, ...codes).all<{ id: string; sku: string }>()
+    for (const row of rows.results) existing.set(row.sku, row.id)
+  }
   for (const item of items) {
-    if (!item.code) continue
-    const name = item.title || item.description || item.code
-    const price = item.price === null ? '' : String(item.price)
-    await db.prepare(
-      `INSERT INTO products (id, account_id, shop_id, name, image_url, description, sku, price)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(shop_id, sku) DO UPDATE SET
-         name = excluded.name,
-         image_url = excluded.image_url,
-         description = excluded.description,
-         price = excluded.price,
-         updated_at = datetime('now')`
-    ).bind(crypto.randomUUID(), accountId, shop.id, name, item.imageUrl, item.description, item.code, price).run()
-    imported++
-
-    const product = await db.prepare('SELECT id FROM products WHERE account_id = ? AND shop_id = ? AND sku = ?')
-      .bind(accountId, shop.id, item.code).first<{ id: string }>()
-    item.product_id = product?.id || ''
+    item.product_id = item.code ? existing.get(item.code) ?? '' : ''
     item.shop_id = shop.id
-
-    if (labelExists && product) {
-      await db.prepare(
-        'INSERT OR IGNORE INTO product_label_relations (id, account_id, product_id, label_id) VALUES (?, ?, ?, ?)'
-      ).bind(crypto.randomUUID(), accountId, product.id, labelId).run()
-    }
   }
 
   const result: DailyProductsResult = {
@@ -149,7 +130,7 @@ products.post('/daily', async (c) => {
     page,
     page_size: pageSize,
     has_more: rows.length === pageSize,
-    imported,
+    imported: 0,
     shop_id: shop.id,
     info: {
       day_upload: json.data?.info?.day_upload || '0',
@@ -274,44 +255,46 @@ products.delete('/:id', async (c) => {
 })
 
 // --- Refresh products via third-party API ---
+// 两种入参，二选一：
+//   product_ids：本系统商品 id（商品管理 / 排行等读库的页面用），按 id 查出图片地址
+//   images：商品图片地址（相册页等直接展示第三方列表的页面用，商品不一定入库）
+// 置顶用的源站商品 id 在图片地址的倒数第二个路径段里，与商品 code 不是同一个标识。
+// 每日刷新数量由源站限制，本系统不计数：源站拒绝时把它的提示原样返回。
+const YXC_STICK_API = 'https://yxcapp.cn/personProduct/V3/stickArrayPersonProduct.action'
+
+/** 从图片地址提取源站商品 id：倒数第二个路径段 */
+function extractSourceId(url: string): string | null {
+  const parts = url.split('/')
+  // parts: ['http:', '', 'domain', 'person', '{uid}', '{sourceId}', '{n}.jpg']
+  return parts.length >= 2 ? parts[parts.length - 2] : null
+}
+
 products.post('/refresh', async (c) => {
   const db = c.env.DB
   const accountId = c.get('accountId')
-  const { product_ids } = await c.req.json<{ product_ids: string[] }>()
+  const body = await c.req.json<{ product_ids?: unknown; images?: unknown }>()
+    .catch((): { product_ids?: unknown; images?: unknown } => ({}))
+  const productIds = body.product_ids
+  const images = body.images
 
-  if (!product_ids?.length) {
+  const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === 'string')
+
+  let imageUrls: string[]
+  if (isStrings(images) && images.length > 0) {
+    imageUrls = images
+  } else if (isStrings(productIds) && productIds.length > 0) {
+    const rows = await db.prepare(
+      `SELECT image_url FROM products WHERE id IN (${productIds.map(() => '?').join(',')}) AND account_id = ?`
+    ).bind(...productIds, accountId).all<{ image_url: string | null }>()
+    imageUrls = rows.results.flatMap((row) => (row.image_url ? [row.image_url] : []))
+  } else {
     return c.json({ error: '请选择商品' }, 400)
   }
 
-  // 每日刷新数不超过100
-  const today = new Date().toISOString().slice(0, 10)
-  const todayRefreshed = await db.prepare(
-    `SELECT COUNT(*) as cnt FROM products WHERE refreshed_at >= ? AND refreshed_at < ? AND account_id = ?`
-  ).bind(today, today + 'T23:59:59', accountId).first<{ cnt: number }>()
-  if ((todayRefreshed?.cnt || 0) + product_ids.length > 100) {
-    return c.json({ error: `每日刷新数量已达上限（今日已刷新 ${todayRefreshed?.cnt || 0} 个，上限 100）` }, 400)
-  }
-
-  // 查询商品的 image_url
-  const placeholders = product_ids.map(() => '?').join(',')
-  const productsData = await db.prepare(
-    `SELECT id, image_url FROM products WHERE id IN (${placeholders}) AND account_id = ?`
-  ).bind(...product_ids, accountId).all()
-
-  // 从 image_url 提取 id：倒数第二个路径段
-  const extractId = (url: string): string | null => {
-    if (!url) return null
-    const parts = url.split('/')
-    // parts: ['http:', '', 'domain', 'person', '{id}', '{num}.jpg']
-    // 倒数第一个斜杠到倒数第三个斜杠中间 = 倒数第二个路径段
-    return parts.length >= 2 ? parts[parts.length - 2] : null
-  }
-
-  const ids: string[] = []
-  for (const p of productsData.results as { id: string; image_url: string }[]) {
-    const extracted = extractId(p.image_url)
-    if (extracted) ids.push(extracted)
-  }
+  const ids = imageUrls.flatMap((url) => {
+    const extracted = extractSourceId(url)
+    return extracted ? [extracted] : []
+  })
 
   if (ids.length === 0) {
     return c.json({ error: '未找到可刷新的商品（缺少图片URL）' }, 400)
@@ -322,26 +305,33 @@ products.post('/refresh', async (c) => {
   if (!creds.cookie) {
     return c.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, 400)
   }
+  let upstream: YxcStickEnvelope
   try {
-    const resp = await fetch('https://yxcapp.cn/personProduct/V3/stickArrayPersonProduct.action', {
+    const resp = await fetch(YXC_STICK_API, {
       method: 'POST',
       headers: buildYxcappHeaders(creds.cookie),
       body: JSON.stringify(ids),
+      signal: AbortSignal.timeout(15000),
     })
-
-    if (!resp.ok) {
-      return c.json({ error: `第三方接口返回错误: ${resp.status}` }, 502)
-    }
-  } catch (err: any) {
-    return c.json({ error: `调用第三方接口失败: ${err.message}` }, 502)
+    upstream = await readUpstreamJson<YxcStickEnvelope>(resp, '置顶')
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : '未知错误'
+    return c.json({ error: `调用第三方接口失败: ${detail}` }, 502)
   }
 
-  // 更新 refreshed_at
+  // 每日刷新数量由源站限制；源站拒绝时 success=false，把它的提示原样返回
+  if (upstream.success !== true) {
+    const msg = upstream.msg
+    return c.json({ error: typeof msg === 'string' && msg ? msg : '源站刷新失败，未返回原因' }, 400)
+  }
+
   const now = new Date().toISOString()
-  for (const p of productsData.results as { id: string }[]) {
-    await db.prepare('UPDATE products SET refreshed_at = ? WHERE id = ? AND account_id = ?').bind(now, p.id, accountId).run()
+  // 已入库的商品同步刷新时间；未入库的商品（相册页直接刷新）不为此建行
+  if (isStrings(productIds) && productIds.length > 0) {
+    await db.prepare(
+      `UPDATE products SET refreshed_at = ? WHERE id IN (${productIds.map(() => '?').join(',')}) AND account_id = ?`
+    ).bind(now, ...productIds, accountId).run()
   }
-
   return c.json({ success: true, count: ids.length, refreshed_at: now })
 })
 
@@ -490,6 +480,22 @@ products.post('/price-compare', async (c) => {
   }
 })
 
+/** 置顶接口响应：每日刷新数量由源站限制，拒绝时 success=false 且 msg 带原因 */
+interface YxcStickEnvelope {
+  success?: boolean
+  msg?: string | null
+}
+
+/** 解析源站 JSON 响应；网关偶发返回 HTML（含非 2xx 的错误页）时给出可定位的错误而不是 JSON 解析异常 */
+async function readUpstreamJson<T>(resp: Response, action: string): Promise<T> {
+  const text = await resp.text()
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(`源站${action}接口返回非 JSON（HTTP ${resp.status}）：${text.slice(0, 120)}`)
+  }
+}
+
 // --- 改价（比价后直接改源站价格）---
 // 契约见 docs/research/2026-12-16-yxcapp-product-edit-api.md：
 // updateByAlbum 最小 payload 即可改价（描述/图片/上架状态保留）；
@@ -504,36 +510,52 @@ interface YxcPriceEnvelope {
   data?: { id: string; gVos?: Record<string, unknown>[] | null } | null
 }
 
+// 改的是源站价格，本地库价格不动。入参二选一：
+//   商品 code（相册页等直接展示第三方列表的页面用，商品不一定入库）
+//   本系统商品 id（商品管理 / 详情抽屉等读库的页面用，按 id 查出 code）
+products.post('/price', async (c) => {
+  const db = c.env.DB
+  const accountId = c.get('accountId')
+  const body = await c.req.json<{ price?: unknown; code?: unknown }>().catch((): { price?: unknown; code?: unknown } => ({}))
+  if (typeof body.code !== 'string' || body.code === '') {
+    return c.json({ error: '缺少商品编码' }, 400)
+  }
+  return updateSourcePrice(db, accountId, body.code, body.price)
+})
+
 products.post('/:id/price', async (c) => {
   const db = c.env.DB
+  const accountId = c.get('accountId')
   const body = await c.req.json<{ price?: unknown }>().catch((): { price?: unknown } => ({}))
-  const price = body.price
-
-  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
-    return c.json({ error: '价格必须是正数' }, 400)
-  }
-
   const product = await db.prepare('SELECT sku FROM products WHERE id = ? AND account_id = ?')
-    .bind(c.req.param('id'), c.get('accountId')).first<{ sku: string }>()
+    .bind(c.req.param('id'), accountId).first<{ sku: string | null }>()
   if (!product) return c.json({ error: '商品不存在' }, 404)
   if (!product.sku) return c.json({ error: '该商品没有源站编码，无法改价' }, 400)
+  return updateSourcePrice(db, accountId, product.sku, body.price)
+})
 
-  const creds = await getYxcappCredentials(db, c.get('accountId'))
+/** 按商品 code 改源站价格（多规格整组回传、每条规格只改 specGoodsPrice，与网站编辑页行为一致） */
+async function updateSourcePrice(db: D1Database, accountId: string, code: string, price: unknown) {
+  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
+    return Response.json({ error: '价格必须是正数' }, { status: 400 })
+  }
+
+  const creds = await getYxcappCredentials(db, accountId)
   if (!creds.cookie) {
-    return c.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, 400)
+    return Response.json({ error: '请先在凭证设置中配置 yxcapp 凭证' }, { status: 400 })
   }
   const headers = buildYxcappHeaders(creds.cookie)
 
   try {
-    // 第一跳：按 sku 点查源站商品，拿 pid 与原规格（多规格保形）
+    // 第一跳：按 code 点查源站商品，拿 pid 与原规格（多规格保形）
     const detailResp = await fetch(YXC_PRODUCT_API, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ code: product.sku }),
+      body: JSON.stringify({ code }),
     })
     const detail = await detailResp.json<YxcPriceEnvelope>()
     if (!detail.success || !detail.data) {
-      return c.json({ error: detail.msg || '源站商品查询失败' }, 502)
+      return Response.json({ error: detail.msg || '源站商品查询失败' }, { status: 502 })
     }
 
     // 第二跳：整组回传，每条规格只改价；无规格时用默认规格兜底
@@ -543,20 +565,18 @@ products.post('/:id/price', async (c) => {
     const updateResp = await fetch(YXC_UPDATE_PRICE_API, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ id: detail.data.id, code: product.sku, price, gVos }),
+      body: JSON.stringify({ id: detail.data.id, code, price, gVos }),
     })
     const update = await updateResp.json<YxcPriceEnvelope>()
     if (!update.success) {
-      return c.json({ error: update.msg || '源站改价失败' }, 502)
+      return Response.json({ error: update.msg || '源站改价失败' }, { status: 502 })
     }
   } catch {
-    return c.json({ error: '源站接口请求失败' }, 502)
+    return Response.json({ error: '源站接口请求失败' }, { status: 502 })
   }
 
-  // 源站已生效，本地镜像同步
-  await db.prepare("UPDATE products SET price = ?, updated_at = datetime('now') WHERE id = ? AND account_id = ?")
-    .bind(String(price), c.req.param('id'), c.get('accountId')).run()
-  return c.json({ price })
-})
+  // 只改源站价格，本地库的价格快照不随之更新
+  return Response.json({ price })
+}
 
 export default products

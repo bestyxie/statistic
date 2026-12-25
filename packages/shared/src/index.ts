@@ -321,9 +321,9 @@ export interface LabelSalesProduct {
 /** 当日刷新商品列表中的一条上游商品（yxcapp getPersonProductByLabelAndKeyword） */
 export interface DailyProduct {
   id: string
-  /** 入库后本地商品 ID；无 code 未入库时为空字符串 */
+  /** 本地商品 ID；该商品未入库（如只浏览过相册页、从未导入统计）时为空字符串 */
   product_id: string
-  /** 入库后本地店铺 ID；无 code 未入库时为空字符串 */
+  /** 本地店铺 ID；无 code 时为空字符串 */
   shop_id: string
   code: string
   title: string
@@ -343,9 +343,9 @@ export interface DailyProductsResult {
   page: number
   page_size: number
   has_more: boolean
-  /** 本次实际写入/更新的商品数 */
+  /** 恒为 0：列表只读不写库，浏览相册不再入库 */
   imported: number
-  /** 实际入库的店铺 ID */
+  /** 店铺 ID */
   shop_id: string
   info: {
     day_upload: string

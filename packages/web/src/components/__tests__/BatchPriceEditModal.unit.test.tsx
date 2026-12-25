@@ -14,8 +14,8 @@ afterEach(() => {
 })
 
 const targets = [
-  { productId: 'p-1', label: '商品一', currentPrice: 100 },
-  { productId: 'p-2', label: '商品二', currentPrice: 200 },
+  { code: '1260856249', label: '商品一', currentPrice: 100 },
+  { code: '1260856250', label: '商品二', currentPrice: 200 },
 ]
 
 describe('BatchPriceEditModal', () => {
@@ -29,9 +29,9 @@ describe('BatchPriceEditModal', () => {
     fireEvent.click(screen.getByRole('button', { name: '确 定' }))
 
     await waitFor(() => expect(onClose).toHaveBeenCalled(), { timeout: 2000 })
-    expect(api.updateProductPrice).toHaveBeenNthCalledWith(1, 'p-1', 99)
-    expect(api.updateProductPrice).toHaveBeenNthCalledWith(2, 'p-2', 99)
-    expect(onUpdated).toHaveBeenCalledWith({ 'p-1': 99, 'p-2': 99 })
+    expect(api.updateProductPrice).toHaveBeenNthCalledWith(1, '1260856249', 99)
+    expect(api.updateProductPrice).toHaveBeenNthCalledWith(2, '1260856250', 99)
+    expect(onUpdated).toHaveBeenCalledWith({ '1260856249': 99, '1260856250': 99 })
   })
 
   it('相对增减：按各商品当前价计算新价', async () => {
@@ -45,9 +45,9 @@ describe('BatchPriceEditModal', () => {
     fireEvent.click(screen.getByRole('button', { name: '确 定' }))
 
     await waitFor(() => expect(onClose).toHaveBeenCalled(), { timeout: 2000 })
-    expect(api.updateProductPrice).toHaveBeenNthCalledWith(1, 'p-1', 90)
-    expect(api.updateProductPrice).toHaveBeenNthCalledWith(2, 'p-2', 190)
-    expect(onUpdated).toHaveBeenCalledWith({ 'p-1': 90, 'p-2': 190 })
+    expect(api.updateProductPrice).toHaveBeenNthCalledWith(1, '1260856249', 90)
+    expect(api.updateProductPrice).toHaveBeenNthCalledWith(2, '1260856250', 190)
+    expect(onUpdated).toHaveBeenCalledWith({ '1260856249': 90, '1260856250': 190 })
   })
 
   it('部分失败：回调成功项并展示失败原因，不自动关闭', async () => {
@@ -63,7 +63,7 @@ describe('BatchPriceEditModal', () => {
 
     await waitFor(() => expect(screen.getByText('商品二：服务器繁忙')).toBeInTheDocument(), { timeout: 2000 })
     expect(onClose).not.toHaveBeenCalled()
-    expect(onUpdated).toHaveBeenCalledWith({ 'p-1': 99 })
+    expect(onUpdated).toHaveBeenCalledWith({ '1260856249': 99 })
     expect(screen.getByText(/成功/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '关 闭' }))
@@ -92,8 +92,8 @@ describe('BatchPriceEditModal', () => {
 
   it('相对增减时存在无当前价格的商品，确定按钮禁用并提示', () => {
     const noPriceTargets = [
-      { productId: 'p-1', label: '商品一', currentPrice: 100 },
-      { productId: 'p-2', label: '商品二', currentPrice: null },
+      { code: '1260856249', label: '商品一', currentPrice: 100 },
+      { code: '1260856250', label: '商品二', currentPrice: null },
     ]
     render(<BatchPriceEditModal targets={noPriceTargets} onClose={() => {}} onUpdated={() => {}} />)
 

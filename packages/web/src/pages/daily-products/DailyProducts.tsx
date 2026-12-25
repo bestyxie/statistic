@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { DailyProduct, Product } from '@statistic/shared'
+import type { PriceCompareTarget } from '../../components/PriceCompareDrawer'
 import { useDailyProducts } from '../../hooks/useDailyProducts'
 import SearchableSelect from '../../components/SearchableSelect'
 import HoverPopup from '../../components/HoverPopup'
@@ -13,6 +14,17 @@ function formatTime(ts: number | null): string {
   const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+// 列表商品不一定入库，一律按封面图直比；现价由列表行带入
+function toCompareTarget(p: DailyProduct): PriceCompareTarget {
+  return {
+    id: null,
+    image_url: p.imageUrl,
+    description: p.description,
+    sku: p.code,
+    sourcePrice: p.price,
+  }
 }
 
 function toLocalProduct(p: DailyProduct): Product {
@@ -33,7 +45,7 @@ export default function DailyProducts() {
   const { show: showImage } = useImagePreview()
   const [drawerId, setDrawerId] = useState<string | null>(null)
   const [txProduct, setTxProduct] = useState<Product | null>(null)
-  const [compareProduct, setCompareProduct] = useState<Product | null>(null)
+  const [compareProduct, setCompareProduct] = useState<PriceCompareTarget | null>(null)
   const {
     labels,
     shops,
@@ -51,7 +63,6 @@ export default function DailyProducts() {
     reload,
     items,
     info,
-    imported,
     hasMore,
     loading,
     error,
@@ -62,7 +73,7 @@ export default function DailyProducts() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-xl sm:text-2xl font-bold text-gray-800">当日刷新商品列表</h1>
         <span className="text-sm text-gray-500">
-          今日上传 {info.day_upload} · 近30天上传 {info.mouth_upload} · 本页入库 {imported}
+          今日上传 {info.day_upload} · 近30天上传 {info.mouth_upload}
         </span>
       </div>
 
@@ -161,15 +172,28 @@ export default function DailyProducts() {
                       <td className="py-3 px-5 text-right text-gray-600">{p.price === null ? '-' : `¥${p.price}`}</td>
                       <td className="py-3 px-5 text-right text-gray-500 whitespace-nowrap">{formatTime(p.createdTime)}</td>
                       <td className="py-3 px-5 text-right whitespace-nowrap">
+                        {/* 统计、成交读写本地数据：未入库的商品没有，按钮禁用并说明原因 */}
                         {p.product_id ? (
                           <>
                             <button onClick={() => setDrawerId(p.product_id)} className="text-green-600 hover:text-green-800 mr-3">统计</button>
                             <button onClick={() => setTxProduct(toLocalProduct(p))} className="text-orange-600 hover:text-orange-800 mr-3">成交</button>
-                            <button onClick={() => setCompareProduct(toLocalProduct(p))} className="text-cyan-600 hover:text-cyan-800">比价</button>
                           </>
                         ) : (
-                          <span className="text-gray-300">-</span>
+                          <>
+                            <HoverPopup side="bottom-right" popup={<div className="px-2 py-1 text-xs text-white bg-gray-800 rounded whitespace-nowrap">该商品没有访问数据</div>}>
+                              <span className="inline-block mr-3 text-gray-300 cursor-not-allowed select-none" aria-disabled="true">统计</span>
+                            </HoverPopup>
+                            <HoverPopup side="bottom-right" popup={<div className="px-2 py-1 text-xs text-white bg-gray-800 rounded whitespace-nowrap">该商品没有本地记录，无法登记成交</div>}>
+                              <span className="inline-block mr-3 text-gray-300 cursor-not-allowed select-none" aria-disabled="true">成交</span>
+                            </HoverPopup>
+                          </>
                         )}
+                        <button
+                          onClick={() => setCompareProduct(toCompareTarget(p))}
+                          disabled={!p.imageUrl}
+                          title={p.imageUrl ? undefined : '该商品没有封面图，无法比价'}
+                          className="text-cyan-600 hover:text-cyan-800 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:text-gray-300"
+                        >比价</button>
                       </td>
                     </tr>
                   ))}

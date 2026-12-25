@@ -4,9 +4,9 @@ import { computeNewPrice, parsePriceInput } from '../lib/priceEdit'
 import Modal from './ui/Modal'
 import { useMessage } from './ui/useMessage'
 
-/** 批量改价目标：productId 为本地商品 ID，label 用于失败时展示 */
+/** 批量改价目标：code 为商品 code（源站商品编码），label 用于失败时展示 */
 export interface BatchPriceTarget {
-  productId: string
+  code: string
   label: string
   currentPrice: number | null
 }
@@ -19,7 +19,7 @@ interface Props {
 }
 
 interface Failure {
-  productId: string
+  code: string
   label: string
   error: string
 }
@@ -56,14 +56,14 @@ export default function BatchPriceEditModal({ targets, onClose, onUpdated }: Pro
       const target = targets[i]
       const price = computeNewPrice(target.currentPrice, parsed)
       if (price === null) {
-        failures.push({ productId: target.productId, label: target.label, error: '无法计算新价' })
+        failures.push({ code: target.code, label: target.label, error: '无法计算新价' })
       } else {
         try {
-          await api.updateProductPrice(target.productId, price)
-          updated[target.productId] = price
+          await api.updateProductPrice(target.code, price)
+          updated[target.code] = price
         } catch (err: unknown) {
           failures.push({
-            productId: target.productId,
+            code: target.code,
             label: target.label,
             error: err instanceof Error ? err.message : '改价失败',
           })
@@ -95,7 +95,7 @@ export default function BatchPriceEditModal({ targets, onClose, onUpdated }: Pro
             </p>
             <ul className="mt-3 max-h-48 space-y-1 overflow-auto rounded-md bg-red-50 p-2 text-xs text-red-600">
               {result.failures.map((f) => (
-                <li key={f.productId} className="break-all">{f.label}：{f.error}</li>
+                <li key={f.code} className="break-all">{f.label}：{f.error}</li>
               ))}
             </ul>
             <div className="flex justify-end gap-2 mt-5">

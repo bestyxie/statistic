@@ -23,7 +23,6 @@ export function useDailyProducts(initialDate: string = todayStr()) {
   const [query, setQuery] = useState<Query>(() => ({ labelId: '', keyword: '', date: initialDate, page: 1, shopId: '' }))
   const [items, setItems] = useState<DailyProduct[]>([])
   const [info, setInfo] = useState({ day_upload: '0', mouth_upload: '0' })
-  const [imported, setImported] = useState(0)
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -47,14 +46,12 @@ export function useDailyProducts(initialDate: string = todayStr()) {
         if (cancelled) return
         setItems(res.items)
         setInfo(res.info)
-        setImported(res.imported)
         setHasMore(res.has_more)
         setError('')
       })
       .catch((err: unknown) => {
         if (cancelled) return
         setItems([])
-        setImported(0)
         setHasMore(false)
         setError(err instanceof Error ? err.message : String(err))
       })
@@ -120,7 +117,6 @@ export function useDailyProducts(initialDate: string = todayStr()) {
     reload,
     items,
     info,
-    imported,
     hasMore,
     loading,
     error,
