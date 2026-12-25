@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react'
-import type { DailyProduct } from '@statistic/shared'
 
 interface Props {
-  product: DailyProduct
+  /** 要查看的图片列表（按展示顺序） */
+  images: string[]
+  /** 底部说明文字，可为空 */
+  caption?: string
+  /** 底部展示的价格，null 或缺省时不显示 */
+  price?: number | null
   onClose: () => void
 }
 
-function resolveImages(product: DailyProduct): string[] {
-  if (product.imageUrls.length > 0) return product.imageUrls
-  return product.imageUrl ? [product.imageUrl] : []
-}
-
-export default function AlbumViewer({ product, onClose }: Props) {
-  const images = resolveImages(product)
+/**
+ * 全屏图片查看器（相册页、搬运页共用）。
+ * 左右切换、键盘 ←/→、Esc 或点击背景关闭。
+ */
+export default function ImageViewer({ images, caption, price, onClose }: Props) {
   const count = images.length
   const [index, setIndex] = useState(0)
 
@@ -28,9 +30,6 @@ export default function AlbumViewer({ product, onClose }: Props) {
   }, [count, onClose])
 
   if (count === 0) return null
-
-  const prev = () => setIndex((i) => (i - 1 + count) % count)
-  const next = () => setIndex((i) => (i + 1) % count)
 
   return (
     <div className="fixed inset-0 z-[70] bg-black/85 flex flex-col" onClick={onClose}>
@@ -52,12 +51,12 @@ export default function AlbumViewer({ product, onClose }: Props) {
         {count > 1 && (
           <>
             <button
-              onClick={(e) => { e.stopPropagation(); prev() }}
+              onClick={(e) => { e.stopPropagation(); setIndex((i) => (i - 1 + count) % count) }}
               className="absolute left-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-2xl text-white hover:bg-white/25"
               aria-label="上一张"
             >‹</button>
             <button
-              onClick={(e) => { e.stopPropagation(); next() }}
+              onClick={(e) => { e.stopPropagation(); setIndex((i) => (i + 1) % count) }}
               className="absolute right-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-2xl text-white hover:bg-white/25"
               aria-label="下一张"
             >›</button>
@@ -66,10 +65,8 @@ export default function AlbumViewer({ product, onClose }: Props) {
       </div>
 
       <div className="shrink-0 px-4 pb-4 text-center" onClick={(e) => e.stopPropagation()}>
-        {(product.description || product.title) && (
-          <p className="mx-auto max-w-3xl text-sm text-white/85 line-clamp-2">{product.description || product.title}</p>
-        )}
-        {product.price !== null && <p className="mt-1 text-base font-medium text-white">¥{product.price}</p>}
+        {caption && <p className="mx-auto max-w-3xl text-sm text-white/85 line-clamp-2">{caption}</p>}
+        {price != null && <p className="mt-1 text-base font-medium text-white">¥{price}</p>}
       </div>
     </div>
   )

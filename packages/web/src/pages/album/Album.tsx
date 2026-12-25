@@ -9,7 +9,7 @@ import PriceCompareDrawer, { type PriceCompareTarget } from '../../components/Pr
 import PriceEditModal, { type PriceEditTarget } from '../../components/PriceEditModal'
 import BatchPriceEditModal, { type BatchPriceTarget } from '../../components/BatchPriceEditModal'
 import { useMessage } from '../../components/ui/useMessage'
-import AlbumViewer from './components/AlbumViewer'
+import ImageViewer from '../../components/ImageViewer'
 
 function formatDate(ts: number | null): string {
   if (ts === null) return '-'
@@ -327,7 +327,14 @@ export default function Album() {
         )}
       </div>
 
-      {viewing && <AlbumViewer product={viewing} onClose={() => setViewing(null)} />}
+      {viewing && (
+        <ImageViewer
+          images={viewing.imageUrls.length > 0 ? viewing.imageUrls : [viewing.imageUrl]}
+          caption={viewing.description || viewing.title}
+          price={viewing.price}
+          onClose={() => setViewing(null)}
+        />
+      )}
       <ProductDetailDrawer productId={statId} onClose={() => setStatId(null)} />
       <PriceCompareDrawer product={compareTarget} onClose={() => setCompareTarget(null)} />
       {editTarget && (

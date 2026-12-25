@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { TRANSFER_MAX_PICS } from '@statistic/shared'
 import type { TransferShopLabel, TransferSourceProduct } from '@statistic/shared'
 import SearchableSelect from '../../../components/SearchableSelect'
+import ImageViewer from '../../../components/ImageViewer'
 
 interface SourceProductGridProps {
   items: TransferSourceProduct[]
@@ -81,6 +82,9 @@ export default function SourceProductGrid({
 
   const selectedItems = items.filter((i) => selected.has(i.code))
 
+  // 点击商品图片放大查看该商品全部图片（不受搬运 9 张截断影响）
+  const [viewing, setViewing] = useState<TransferSourceProduct | null>(null)
+
   return (
     <div className="bg-white rounded-lg border border-gray-200 p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -120,7 +124,9 @@ export default function SourceProductGrid({
               <div key={p.code} className={`border rounded-lg p-2 flex flex-col gap-2 ${p.is_video ? 'opacity-60' : 'border-gray-200'}`}>
                 <div className="relative">
                   {p.pics.length > 0 ? (
-                    <img src={p.pics[0]} alt={p.description} className="w-full aspect-square object-cover rounded bg-gray-100" />
+                    <button type="button" onClick={() => setViewing(p)} className="block w-full cursor-zoom-in" aria-label="查看大图">
+                      <img src={p.pics[0]} alt={p.description} className="w-full aspect-square object-cover rounded bg-gray-100" />
+                    </button>
                   ) : (
                     <div className="w-full aspect-square rounded bg-gray-100 flex items-center justify-center text-gray-300 text-xs">无图</div>
                   )}
@@ -184,6 +190,8 @@ export default function SourceProductGrid({
           </div>
         </>
       )}
+
+      {viewing && <ImageViewer images={viewing.pics} caption={viewing.description} price={viewing.price} onClose={() => setViewing(null)} />}
     </div>
   )
 }

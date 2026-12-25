@@ -86,6 +86,37 @@ describe('SourceProductGrid', () => {
     expect(screen.queryByText(/搬运前/)).toBeNull()
   })
 
+  it('点击商品图片打开全屏查看器，可翻到该商品的全部图片', () => {
+    const pics = Array.from({ length: 12 }, (_, i) => `http://img/${i}.jpg`)
+    setup({ items: [item({ picture_count: 12, pics })] })
+
+    fireEvent.click(screen.getByRole('button', { name: '查看大图' }))
+    const viewerImg = screen.getByRole('presentation')
+    expect(viewerImg).toHaveAttribute('src', 'http://img/0.jpg')
+    expect(screen.getByText('1 / 12')).toBeInTheDocument()
+
+    // 第 10 张之后的图也能看：搬运时的 9 张截断不影响浏览
+    for (let i = 0; i < 10; i++) fireEvent.click(screen.getByRole('button', { name: '下一张' }))
+    expect(viewerImg).toHaveAttribute('src', 'http://img/10.jpg')
+    expect(screen.getByText('11 / 12')).toBeInTheDocument()
+    // 卡片与查看器各显示一次价格
+    expect(screen.getAllByText('¥888')).toHaveLength(2)
+  })
+
+  it('查看器按 Esc 关闭', () => {
+    setup({ items: [item()] })
+    fireEvent.click(screen.getByRole('button', { name: '查看大图' }))
+    expect(screen.getByText('1 / 2')).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByText('1 / 2')).toBeNull()
+  })
+
+  it('无图商品没有查看大图入口', () => {
+    setup({ items: [item({ pics: [] })] })
+    expect(screen.getByText('无图')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看大图' })).toBeNull()
+  })
+
   it('无上架日期时不显示日期', () => {
     setup({ items: [item({ created_time: null })] })
     expect(screen.queryByTitle('商品上架时间')).toBeNull()
